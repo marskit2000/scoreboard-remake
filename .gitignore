@@ -1,0 +1,9 @@
+# Secret database credentials — never commit!
+api/config.php
+
+# Local exported JSON backups
+records/*.json
+
+# OS files
+.DS_Store
+Thumbs.db
