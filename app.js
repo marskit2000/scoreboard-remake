@@ -4,6 +4,7 @@
   const DEFAULT_PLAYERS = 3;
   const DEFAULT_GAMES = 6;
   const STORAGE_KEY = "rummikub_scoreboard_records";
+  const PLAYER_NAMES_STORAGE_KEY = "rummikub_scoreboard_player_names";
   const API_ENDPOINT = "api/records.php";
 
   function createEmptyScores(numGames) {
@@ -28,6 +29,14 @@
   const pages = {
     game: document.getElementById("page-game"),
     record: document.getElementById("page-record"),
+    statistics: document.getElementById("page-statistics"),
+    settings: document.getElementById("page-settings"),
+  };
+  const ROUTE_TITLES = {
+    game: "Rummikub Scoreboard",
+    record: "Record — Rummikub Scoreboard",
+    statistics: "Statistics — Rummikub Scoreboard",
+    settings: "Settings — Rummikub Scoreboard",
   };
   const gameDateEl = document.getElementById("game-date");
   const recordGameBtn = document.getElementById("record-game-btn");
@@ -52,8 +61,14 @@
   const recordStatusEl = document.getElementById("record-status");
   const recordsListEl = document.getElementById("records-list");
 
+  // Settings page DOM references
+  const settingsPlayersListEl = document.getElementById("settings-players-list");
+  const clearNamesBtn = document.getElementById("clear-names-btn");
+
   // Cached element references for active player count
   const tabButtons = new Map();
+  let gamePlayerInputs = [];
+  let settingsPlayerInputs = [];
   let headerCells = [];
   let totalCells = [];
   let paymentCells = [];
@@ -178,6 +193,56 @@
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.records));
     } catch {
       // Ignore storage quota / privacy errors
+    }
+  }
+
+  function loadPlayerNamesFromStorage() {
+    try {
+      if (typeof window.localStorage === "undefined") {
+        return Array(MAX_PLAYERS).fill("");
+      }
+      const raw = window.localStorage.getItem(PLAYER_NAMES_STORAGE_KEY);
+      if (!raw) return Array(MAX_PLAYERS).fill("");
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return Array(MAX_PLAYERS).fill("");
+      return Array.from({ length: MAX_PLAYERS }, (_, i) =>
+        typeof parsed[i] === "string" ? parsed[i] : ""
+      );
+    } catch {
+      return Array(MAX_PLAYERS).fill("");
+    }
+  }
+
+  function savePlayerNamesToStorage() {
+    try {
+      if (typeof window.localStorage === "undefined") return;
+      window.localStorage.setItem(
+        PLAYER_NAMES_STORAGE_KEY,
+        JSON.stringify(state.playerNames)
+      );
+    } catch {
+      // Ignore storage quota / privacy errors
+    }
+  }
+
+  function updatePlayerName(index, value, source) {
+    state.playerNames[index] = value;
+    savePlayerNamesToStorage();
+
+    if (source !== "game" && gamePlayerInputs[index]) {
+      gamePlayerInputs[index].value = value;
+    }
+    if (source !== "settings" && settingsPlayerInputs[index]) {
+      settingsPlayerInputs[index].value = value;
+    }
+    if (headerCells[index]) {
+      headerCells[index].textContent = getDisplayName(index);
+    }
+  }
+
+  function handleClearPlayerNames() {
+    for (let i = 0; i < MAX_PLAYERS; i++) {
+      updatePlayerName(i, "", "clear");
     }
   }
 
@@ -595,6 +660,7 @@
 
   function renderPlayersSection() {
     playersListEl.textContent = "";
+    gamePlayerInputs = [];
 
     for (let i = 0; i < state.numPlayers; i++) {
       const row = document.createElement("div");
@@ -613,12 +679,42 @@
       input.value = state.playerNames[i];
 
       input.addEventListener("input", (event) => {
-        state.playerNames[i] = event.target.value;
-        headerCells[i].textContent = getDisplayName(i);
+        updatePlayerName(i, event.target.value, "game");
       });
 
       row.append(label, input);
       playersListEl.appendChild(row);
+      gamePlayerInputs.push(input);
+    }
+  }
+
+  function renderSettingsPlayersSection() {
+    settingsPlayersListEl.textContent = "";
+    settingsPlayerInputs = [];
+
+    for (let i = 0; i < MAX_PLAYERS; i++) {
+      const row = document.createElement("div");
+      row.className = "player-row";
+
+      const label = document.createElement("label");
+      label.className = "player-label";
+      label.htmlFor = `settings-player-${i}`;
+      label.textContent = `Player ${i + 1}`;
+
+      const input = document.createElement("input");
+      input.id = `settings-player-${i}`;
+      input.type = "text";
+      input.className = "input";
+      input.placeholder = "Enter player name";
+      input.value = state.playerNames[i];
+
+      input.addEventListener("input", (event) => {
+        updatePlayerName(i, event.target.value, "settings");
+      });
+
+      row.append(label, input);
+      settingsPlayersListEl.appendChild(row);
+      settingsPlayerInputs.push(input);
     }
   }
 
@@ -851,12 +947,12 @@
       }
     });
 
-    document.title =
-      currentRoute === "record"
-        ? "Record — Rummikub Scoreboard"
-        : "Rummikub Scoreboard";
+    document.title = ROUTE_TITLES[currentRoute] || "Rummikub Scoreboard";
 
-    if (currentRoute === "record" && state.apiAvailable) {
+    if (
+      (currentRoute === "record" || currentRoute === "statistics") &&
+      state.apiAvailable
+    ) {
       syncRecordsWithServer({ uploadLocalOnly: false, silent: true });
     }
   }
@@ -876,10 +972,12 @@
 
   function init() {
     state.records = sortRecordsDesc(loadRecordsFromStorage());
+    state.playerNames = loadPlayerNamesFromStorage();
 
     renderGameDate();
     buildPlayerCountTabs();
     renderPlayersSection();
+    renderSettingsPlayersSection();
     renderScoreboardTable();
     renderRecordsList();
     renderRoute();
@@ -890,6 +988,7 @@
     resetBtn.addEventListener("click", handleReset);
     rateInput.addEventListener("input", handleRateChange);
     recordGameBtn.addEventListener("click", handleRecordGame);
+    clearNamesBtn.addEventListener("click", handleClearPlayerNames);
 
     refreshRecordsBtn.addEventListener("click", () => {
       syncRecordsWithServer({ uploadLocalOnly: true, silent: false });
