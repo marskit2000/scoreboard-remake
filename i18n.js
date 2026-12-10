@@ -133,17 +133,17 @@
     },
 
     "zh-Hant": {
-      brand: "拉密記分板",
+      brand: "記分板",
       "nav.aria": "主導覽列",
       "nav.game": "記分",
       "nav.record": "紀錄",
       "nav.statistics": "統計",
       "nav.settings": "設定",
 
-      "title.game": "拉密記分板",
-      "title.record": "紀錄 — 拉密記分板",
-      "title.statistics": "統計 — 拉密記分板",
-      "title.settings": "設定 — 拉密記分板",
+      "title.game": "記分板",
+      "title.record": "紀錄 — 記分板",
+      "title.statistics": "統計 — 記分板",
+      "title.settings": "設定 — 記分板",
 
       "game.recordBtn": "儲存紀錄",
 
