@@ -610,6 +610,17 @@ body {
   gap: 0.5rem;
 }
 
+.language-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+  min-width: 11.5rem;
+  padding: 0.25rem;
+  border-radius: var(--radius);
+  background-color: var(--muted);
+  color: var(--muted-foreground);
+}
+
 .settings-status {
   margin-top: 0.75rem;
   margin-bottom: 0;

@@ -7,6 +7,15 @@
   const PLAYER_NAMES_STORAGE_KEY = "rummikub_scoreboard_player_names";
   const API_ENDPOINT = "api/records.php";
 
+  const i18n = window.I18N || {
+    t: (key) => key,
+    getLanguage: () => "en",
+    setLanguage: (lang) => lang,
+    getLocale: () => "en-US",
+    applyTranslations: () => {},
+  };
+  const t = (key, params) => i18n.t(key, params);
+
   function createEmptyScores(numGames) {
     return Array.from({ length: numGames }, () => Array(MAX_PLAYERS).fill("0"));
   }
@@ -24,6 +33,7 @@
     statsSortBy: "earnings",
     selectedStatsPlayerKey: null,
     apiAvailable: false,
+    dbBadge: { key: "db.localFile", variant: "" },
   };
 
   // DOM references
@@ -34,11 +44,11 @@
     statistics: document.getElementById("page-statistics"),
     settings: document.getElementById("page-settings"),
   };
-  const ROUTE_TITLES = {
-    game: "Rummikub Scoreboard",
-    record: "Record — Rummikub Scoreboard",
-    statistics: "Statistics — Rummikub Scoreboard",
-    settings: "Settings — Rummikub Scoreboard",
+  const ROUTE_TITLE_KEYS = {
+    game: "title.game",
+    record: "title.record",
+    statistics: "title.statistics",
+    settings: "title.settings",
   };
   const gameDateEl = document.getElementById("game-date");
   const recordGameBtn = document.getElementById("record-game-btn");
@@ -82,6 +92,8 @@
   );
 
   // Settings page DOM references
+  const langEnBtn = document.getElementById("lang-en-btn");
+  const langZhBtn = document.getElementById("lang-zh-btn");
   const settingsPlayersListEl = document.getElementById("settings-players-list");
   const clearNamesBtn = document.getElementById("clear-names-btn");
   const settingsStatusEl = document.getElementById("settings-status");
@@ -117,24 +129,25 @@
   function formatRecordTimestamp(record) {
     const parsed = record.recordedAt ? new Date(record.recordedAt) : null;
     if (parsed && !Number.isNaN(parsed.getTime())) {
-      const dateStr = parsed.toLocaleDateString(undefined, {
+      const locale = i18n.getLocale();
+      const dateStr = parsed.toLocaleDateString(locale, {
         weekday: "short",
         year: "numeric",
         month: "short",
         day: "numeric",
       });
-      const timeStr = parsed.toLocaleTimeString(undefined, {
+      const timeStr = parsed.toLocaleTimeString(locale, {
         hour: "2-digit",
         minute: "2-digit",
       });
       return `${dateStr} · ${timeStr}`;
     }
-    return record.date || "Unknown date";
+    return record.date || t("record.unknownDate");
   }
 
   function getDisplayName(index) {
     const trimmed = state.playerNames[index].trim();
-    return trimmed || `Player ${index + 1}`;
+    return trimmed || t("players.label", { num: index + 1 });
   }
 
   function calculatePlayerDifference(totals, playerIndex) {
@@ -182,11 +195,16 @@
     }
   }
 
-  function setDbBadge(text, variant = "") {
-    dbStatusBadgeEl.textContent = text;
-    dbStatusBadgeEl.className = variant
-      ? `cloud-badge ${variant}`
+  function refreshDbBadge() {
+    dbStatusBadgeEl.textContent = t(state.dbBadge.key);
+    dbStatusBadgeEl.className = state.dbBadge.variant
+      ? `cloud-badge ${state.dbBadge.variant}`
       : "cloud-badge";
+  }
+
+  function setDbBadge(key, variant = "") {
+    state.dbBadge = { key, variant };
+    refreshDbBadge();
   }
 
   // Local storage helpers
@@ -368,8 +386,7 @@
   async function postRecordsToApi(records) {
     if (!canUseApi() || !state.apiAvailable) return false;
     try {
-      const payload =
-        records.length === 1 ? records[0] : { records };
+      const payload = records.length === 1 ? records[0] : { records };
       const res = await fetch(API_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -383,7 +400,7 @@
 
   async function syncRecordsWithServer({ silent = true } = {}) {
     if (!canUseApi()) {
-      setDbBadge("Local storage only (open on Hostinger for MySQL)");
+      setDbBadge("db.localFile");
       refreshRecordsBtn.hidden = true;
       refreshStatsBtn.hidden = true;
       return false;
@@ -396,7 +413,7 @@
       const contentType = res.headers.get("content-type") || "";
       if (!contentType.includes("application/json")) {
         state.apiAvailable = false;
-        setDbBadge("Local storage only (PHP backend not running)");
+        setDbBadge("db.noPhp");
         refreshRecordsBtn.hidden = true;
         refreshStatsBtn.hidden = true;
         return false;
@@ -406,7 +423,7 @@
 
       if (res.status === 503 && data.code === "NOT_CONFIGURED") {
         state.apiAvailable = false;
-        setDbBadge("Update api/config.php for MySQL", "is-warning");
+        setDbBadge("db.notConfigured", "is-warning");
         refreshRecordsBtn.hidden = true;
         refreshStatsBtn.hidden = true;
         return false;
@@ -414,11 +431,11 @@
 
       if (!res.ok) {
         state.apiAvailable = false;
-        setDbBadge("MySQL error (using local cache)", "is-warning");
+        setDbBadge("db.error", "is-warning");
         refreshRecordsBtn.hidden = false;
         refreshStatsBtn.hidden = false;
         if (!silent) {
-          showStatus(recordStatusEl, data.error || "Could not load records from MySQL.", {
+          showStatus(recordStatusEl, data.error || t("db.loadFailed"), {
             isError: true,
           });
         }
@@ -439,17 +456,17 @@
       renderRecordsList();
       renderStatistics();
 
-      setDbBadge("MySQL connected", "is-synced");
+      setDbBadge("db.connected", "is-synced");
       if (!silent) {
         showStatus(
           recordStatusEl,
-          `Loaded ${state.records.length} record(s) from MySQL.`
+          t("db.loadedCount", { count: state.records.length })
         );
       }
       return true;
     } catch {
       state.apiAvailable = false;
-      setDbBadge("Local storage only (offline)", "is-warning");
+      setDbBadge("db.offline", "is-warning");
       return false;
     }
   }
@@ -474,7 +491,7 @@
     downloadJsonFile(state.records, `rummikub-records-${isoDate}.json`);
     showStatus(
       settingsStatusEl,
-      `Exported ${state.records.length} record(s) to JSON.`
+      t("settings.exported", { count: state.records.length })
     );
   }
 
@@ -504,19 +521,23 @@
 
     const validItems = imported.map(normalizeRecord).filter(Boolean);
     if (validItems.length === 0) {
-      showStatus(settingsStatusEl, "No valid Rummikub JSON records found.", {
+      showStatus(settingsStatusEl, t("settings.noValidImport"), {
         isError: true,
       });
       return;
     }
 
     const added = mergeRecords(validItems);
+    const message =
+      failedFiles > 0
+        ? t("settings.importedWithSkipped", {
+            count: validItems.length,
+            added,
+            skipped: failedFiles,
+          })
+        : t("settings.imported", { count: validItems.length, added });
 
-    const skipNote = failedFiles > 0 ? ` (${failedFiles} file(s) skipped)` : "";
-    showStatus(
-      settingsStatusEl,
-      `Imported ${validItems.length} record(s) locally (${added} new)${skipNote}.`
-    );
+    showStatus(settingsStatusEl, message);
   }
 
   function renderResults() {
@@ -572,11 +593,7 @@
     ).filter(isPlayedRound);
 
     if (rounds.length === 0) {
-      showStatus(
-        gameStatusEl,
-        "Enter at least one game score before recording.",
-        { isError: true }
-      );
+      showStatus(gameStatusEl, t("status.enterOneScore"), { isError: true });
       return;
     }
 
@@ -612,22 +629,14 @@
     if (state.apiAvailable) {
       const savedDb = await postRecordsToApi([record]);
       if (savedDb) {
-        showStatus(
-          gameStatusEl,
-          "Game recorded and saved to MySQL! Table cleared for a new game."
-        );
+        showStatus(gameStatusEl, t("status.savedMysql"));
       } else {
-        showStatus(
-          gameStatusEl,
-          "Game saved locally, but MySQL save failed. Please check your connection.",
-          { isError: true }
-        );
+        showStatus(gameStatusEl, t("status.savedLocalMysqlFail"), {
+          isError: true,
+        });
       }
     } else {
-      showStatus(
-        gameStatusEl,
-        "Game recorded locally! Review or export it on the Record page. Table cleared for a new game."
-      );
+      showStatus(gameStatusEl, t("status.savedLocal"));
     }
   }
 
@@ -661,6 +670,7 @@
 
   function buildPlayerCountTabs() {
     tabsListEl.textContent = "";
+    tabButtons.clear();
 
     for (let count = MIN_PLAYERS; count <= MAX_PLAYERS; count++) {
       const button = document.createElement("button");
@@ -670,7 +680,7 @@
       button.setAttribute("aria-selected", String(count === state.numPlayers));
       button.dataset.players = String(count);
       button.tabIndex = count === state.numPlayers ? 0 : -1;
-      button.textContent = `${count} Players`;
+      button.textContent = t("players.tabLabel", { count });
 
       button.addEventListener("click", () => setPlayerCount(count));
       button.addEventListener("keydown", (event) => {
@@ -703,13 +713,13 @@
       const label = document.createElement("label");
       label.className = "player-label";
       label.htmlFor = `player-${i}`;
-      label.textContent = `Player ${i + 1}`;
+      label.textContent = t("players.label", { num: i + 1 });
 
       const input = document.createElement("input");
       input.id = `player-${i}`;
       input.type = "text";
       input.className = "input";
-      input.placeholder = "Enter your name";
+      input.placeholder = t("players.placeholder");
       input.value = state.playerNames[i];
 
       input.addEventListener("input", (event) => {
@@ -733,13 +743,13 @@
       const label = document.createElement("label");
       label.className = "player-label";
       label.htmlFor = `settings-player-${i}`;
-      label.textContent = `Player ${i + 1}`;
+      label.textContent = t("players.label", { num: i + 1 });
 
       const input = document.createElement("input");
       input.id = `settings-player-${i}`;
       input.type = "text";
       input.className = "input";
-      input.placeholder = "Enter player name";
+      input.placeholder = t("settings.playerPlaceholder");
       input.value = state.playerNames[i];
 
       input.addEventListener("input", (event) => {
@@ -765,7 +775,7 @@
       input.value = state.scores[gameIndex][player];
       input.setAttribute(
         "aria-label",
-        `Game ${gameIndex + 1} score for Player ${player + 1}`
+        t("scoreboard.scoreAria", { game: gameIndex + 1, player: player + 1 })
       );
 
       input.addEventListener("input", (event) => {
@@ -879,7 +889,7 @@
     if (state.records.length === 0) {
       const empty = document.createElement("p");
       empty.className = "empty-state";
-      empty.textContent = "No records yet.";
+      empty.textContent = t("record.empty");
       recordsListEl.appendChild(empty);
       return;
     }
@@ -901,11 +911,16 @@
       dateLabel.className = "record-date-label";
       dateLabel.textContent = formatRecordTimestamp(record);
 
+      const playersMeta = t("record.metaPlayers", { count: record.players.length });
+      const gamesMeta =
+        record.rounds.length === 1
+          ? t("record.metaGameOne")
+          : t("record.metaGamesMany", { count: record.rounds.length });
+      const rateMeta = t("record.metaRate", { rate: record.rate });
+
       const metaLabel = document.createElement("span");
       metaLabel.className = "record-meta-label";
-      metaLabel.textContent = `${record.players.length} Players · ${record.rounds.length} Game${
-        record.rounds.length === 1 ? "" : "s"
-      } · $${record.rate}/pt`;
+      metaLabel.textContent = `${playersMeta} · ${gamesMeta} · ${rateMeta}`;
 
       summaryInfo.append(dateLabel, metaLabel);
 
@@ -950,7 +965,7 @@
       const downloadBtn = document.createElement("button");
       downloadBtn.type = "button";
       downloadBtn.className = "btn btn-outline btn-sm";
-      downloadBtn.textContent = "Download JSON";
+      downloadBtn.textContent = t("record.downloadJson");
       downloadBtn.addEventListener("click", () => {
         downloadJsonFile(record, record.filename);
       });
@@ -966,13 +981,13 @@
   function formatShortDate(record) {
     const parsed = record.recordedAt ? new Date(record.recordedAt) : null;
     if (parsed && !Number.isNaN(parsed.getTime())) {
-      return parsed.toLocaleDateString(undefined, {
+      return parsed.toLocaleDateString(i18n.getLocale(), {
         year: "numeric",
         month: "short",
         day: "numeric",
       });
     }
-    return record.date || "Unknown";
+    return record.date || t("record.unknownDate");
   }
 
   function formatEarnings(amount) {
@@ -1048,10 +1063,17 @@
     }
 
     playerHistoryPanelEl.hidden = false;
-    playerHistoryTitleEl.textContent = `${selected.name} — Game History`;
-    playerHistorySubtitleEl.textContent = `${selected.gamesPlayed} game${
-      selected.gamesPlayed === 1 ? "" : "s"
-    } played · Total earnings: ${formatEarnings(selected.totalEarnings)}`;
+    playerHistoryTitleEl.textContent = t("stats.historyTitle", {
+      name: selected.name,
+    });
+    const earningsText = formatEarnings(selected.totalEarnings);
+    playerHistorySubtitleEl.textContent =
+      selected.gamesPlayed === 1
+        ? t("stats.historySubtitleOne", { earnings: earningsText })
+        : t("stats.historySubtitleMany", {
+            count: selected.gamesPlayed,
+            earnings: earningsText,
+          });
 
     const wrapper = document.createElement("div");
     wrapper.className = "table-wrapper";
@@ -1061,7 +1083,12 @@
 
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
-    ["Date", "Score", "$/pt", "Earnings"].forEach((heading) => {
+    [
+      t("stats.colDate"),
+      t("stats.colScore"),
+      t("stats.colRate"),
+      t("stats.colEarnings"),
+    ].forEach((heading) => {
       const th = document.createElement("th");
       th.scope = "col";
       th.textContent = heading;
@@ -1108,7 +1135,7 @@
     const footRow = document.createElement("tr");
 
     const labelTd = document.createElement("td");
-    labelTd.textContent = `Total (${selected.gamesPlayed})`;
+    labelTd.textContent = t("stats.totalRow", { count: selected.gamesPlayed });
 
     const totalScoreTd = document.createElement("td");
     totalScoreTd.textContent = sumScores;
@@ -1149,7 +1176,7 @@
       playerHistoryPanelEl.hidden = true;
       const empty = document.createElement("p");
       empty.className = "empty-state";
-      empty.textContent = "No recorded games yet.";
+      empty.textContent = t("stats.empty");
       statsListEl.appendChild(empty);
       return;
     }
@@ -1184,7 +1211,11 @@
 
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
-    ["Player", "Games Played", "Total Earnings"].forEach((heading) => {
+    [
+      t("stats.colPlayer"),
+      t("stats.colGamesPlayed"),
+      t("stats.colTotalEarnings"),
+    ].forEach((heading) => {
       const th = document.createElement("th");
       th.scope = "col";
       th.textContent = heading;
@@ -1247,12 +1278,32 @@
     renderPlayerHistoryPanel(stats);
   }
 
+  function updateLanguageToggleUI() {
+    const lang = i18n.getLanguage();
+    langEnBtn.setAttribute("aria-selected", String(lang === "en"));
+    langZhBtn.setAttribute("aria-selected", String(lang === "zh-Hant"));
+  }
+
+  function switchLanguage(lang) {
+    i18n.setLanguage(lang);
+    updateLanguageToggleUI();
+    renderGameDate();
+    buildPlayerCountTabs();
+    renderPlayersSection();
+    renderSettingsPlayersSection();
+    renderScoreboardTable();
+    renderRecordsList();
+    renderStatistics();
+    refreshDbBadge();
+    renderRoute({ skipSync: true });
+  }
+
   function getRouteFromHash() {
     const hash = window.location.hash.replace(/^#/, "").toLowerCase();
     return Object.prototype.hasOwnProperty.call(pages, hash) ? hash : "game";
   }
 
-  function renderRoute() {
+  function renderRoute({ skipSync = false } = {}) {
     const currentRoute = getRouteFromHash();
 
     Object.entries(pages).forEach(([route, pageEl]) => {
@@ -1267,9 +1318,10 @@
       }
     });
 
-    document.title = ROUTE_TITLES[currentRoute] || "Rummikub Scoreboard";
+    document.title = t(ROUTE_TITLE_KEYS[currentRoute] || "title.game");
 
     if (
+      !skipSync &&
       (currentRoute === "record" || currentRoute === "statistics") &&
       state.apiAvailable
     ) {
@@ -1282,7 +1334,7 @@
     const { isoDate } = getLocalDateParts(now);
 
     gameDateEl.setAttribute("datetime", isoDate);
-    gameDateEl.textContent = now.toLocaleDateString(undefined, {
+    gameDateEl.textContent = now.toLocaleDateString(i18n.getLocale(), {
       weekday: "short",
       year: "numeric",
       month: "short",
@@ -1294,6 +1346,8 @@
     state.records = sortRecordsDesc(loadRecordsFromStorage());
     state.playerNames = loadPlayerNamesFromStorage();
 
+    i18n.applyTranslations();
+    updateLanguageToggleUI();
     renderGameDate();
     buildPlayerCountTabs();
     renderPlayersSection();
@@ -1301,15 +1355,19 @@
     renderScoreboardTable();
     renderRecordsList();
     renderStatistics();
-    renderRoute();
+    refreshDbBadge();
+    renderRoute({ skipSync: true });
 
-    window.addEventListener("hashchange", renderRoute);
+    window.addEventListener("hashchange", () => renderRoute());
     calculateBtn.addEventListener("click", handleCalculate);
     addGameBtn.addEventListener("click", handleAddGame);
     resetBtn.addEventListener("click", handleReset);
     rateInput.addEventListener("input", handleRateChange);
     recordGameBtn.addEventListener("click", handleRecordGame);
     clearNamesBtn.addEventListener("click", handleClearPlayerNames);
+
+    langEnBtn.addEventListener("click", () => switchLanguage("en"));
+    langZhBtn.addEventListener("click", () => switchLanguage("zh-Hant"));
 
     sortEarningsBtn.addEventListener("click", () => setStatsSort("earnings"));
     sortNameBtn.addEventListener("click", () => setStatsSort("name"));
