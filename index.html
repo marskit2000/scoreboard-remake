@@ -141,6 +141,8 @@
                 <span id="db-status-badge" class="cloud-badge">
                   Local storage only
                 </span>
+              </div>
+              <div class="record-toolbar-group">
                 <button
                   type="button"
                   id="refresh-records-btn"
@@ -148,21 +150,6 @@
                   hidden
                 >
                   Refresh
-                </button>
-              </div>
-              <div class="record-toolbar-group">
-                <button type="button" id="import-json-btn" class="btn btn-outline">
-                  Import JSON
-                </button>
-                <input
-                  id="import-json-input"
-                  type="file"
-                  accept=".json,application/json"
-                  multiple
-                  hidden
-                />
-                <button type="button" id="export-json-btn" class="btn btn-primary">
-                  Export JSON
                 </button>
               </div>
             </div>
@@ -220,6 +207,39 @@
                 </button>
               </div>
               <div id="settings-players-list"></div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-section-header">
+                <div class="settings-section-text">
+                  <h3 class="settings-section-title">Records Backup (JSON)</h3>
+                  <p class="settings-section-description">
+                    Export all records to a JSON file or import JSON records locally.
+                  </p>
+                </div>
+              </div>
+              <div class="settings-actions">
+                <button type="button" id="import-json-btn" class="btn btn-outline">
+                  Import JSON
+                </button>
+                <input
+                  id="import-json-input"
+                  type="file"
+                  accept=".json,application/json"
+                  multiple
+                  hidden
+                />
+                <button type="button" id="export-json-btn" class="btn btn-primary">
+                  Export JSON
+                </button>
+              </div>
+              <div
+                id="settings-status"
+                class="status-banner settings-status"
+                role="status"
+                aria-live="polite"
+                hidden
+              ></div>
             </div>
           </div>
           <div class="card-footer"></div>

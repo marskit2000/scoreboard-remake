@@ -64,6 +64,7 @@
   // Settings page DOM references
   const settingsPlayersListEl = document.getElementById("settings-players-list");
   const clearNamesBtn = document.getElementById("clear-names-btn");
+  const settingsStatusEl = document.getElementById("settings-status");
 
   // Cached element references for active player count
   const tabButtons = new Map();
@@ -73,8 +74,7 @@
   let totalCells = [];
   let paymentCells = [];
   let scoreInputs = []; // 2D array: scoreInputs[gameIndex][playerIndex]
-  let gameStatusTimer = null;
-  let recordStatusTimer = null;
+  const statusTimers = new Map();
 
   function formatNumber(value) {
     return Number(value.toFixed(10));
@@ -146,22 +146,19 @@
 
   function showStatus(el, message, { isError = false, duration = 4500 } = {}) {
     el.textContent = message;
-    el.className = isError ? "status-banner status-error" : "status-banner";
+    const baseClass =
+      el === settingsStatusEl ? "status-banner settings-status" : "status-banner";
+    el.className = isError ? `${baseClass} status-error` : baseClass;
     el.hidden = false;
 
-    const isGame = el === gameStatusEl;
-    if (isGame && gameStatusTimer) clearTimeout(gameStatusTimer);
-    if (!isGame && recordStatusTimer) clearTimeout(recordStatusTimer);
+    const existingTimer = statusTimers.get(el);
+    if (existingTimer) clearTimeout(existingTimer);
 
     if (duration > 0) {
       const timer = setTimeout(() => {
         el.hidden = true;
       }, duration);
-      if (isGame) {
-        gameStatusTimer = timer;
-      } else {
-        recordStatusTimer = timer;
-      }
+      statusTimers.set(el, timer);
     }
   }
 
@@ -357,7 +354,7 @@
     }
   }
 
-  async function syncRecordsWithServer({ uploadLocalOnly = true, silent = true } = {}) {
+  async function syncRecordsWithServer({ silent = true } = {}) {
     if (!canUseApi()) {
       setDbBadge("Local storage only (open on Hostinger for MySQL)");
       refreshRecordsBtn.hidden = true;
@@ -403,22 +400,17 @@
       const serverRecords = Array.isArray(data.records)
         ? data.records.map(normalizeRecord).filter(Boolean)
         : [];
-      const serverIds = new Set(serverRecords.map((r) => r.id));
 
-      // Back up any local-only records to MySQL
-      if (uploadLocalOnly) {
-        const localOnly = state.records.filter((r) => !serverIds.has(r.id));
-        if (localOnly.length > 0) {
-          await postRecordsToApi(localOnly);
-        }
-      }
+      // Replace local state strictly with database records (read-only fetch)
+      state.records = sortRecordsDesc(serverRecords);
+      saveRecordsToStorage();
+      renderRecordsList();
 
-      mergeRecords(serverRecords);
       setDbBadge("MySQL connected", "is-synced");
       if (!silent) {
         showStatus(
           recordStatusEl,
-          `Synced ${state.records.length} record(s) from MySQL.`
+          `Loaded ${state.records.length} record(s) from MySQL.`
         );
       }
       return true;
@@ -448,7 +440,7 @@
     const { isoDate } = getLocalDateParts();
     downloadJsonFile(state.records, `rummikub-records-${isoDate}.json`);
     showStatus(
-      recordStatusEl,
+      settingsStatusEl,
       `Exported ${state.records.length} record(s) to JSON.`
     );
   }
@@ -479,20 +471,18 @@
 
     const validItems = imported.map(normalizeRecord).filter(Boolean);
     if (validItems.length === 0) {
-      showStatus(recordStatusEl, "No valid Rummikub JSON records found.", {
+      showStatus(settingsStatusEl, "No valid Rummikub JSON records found.", {
         isError: true,
       });
       return;
     }
 
     const added = mergeRecords(validItems);
-    const syncedToDb = await postRecordsToApi(validItems);
 
     const skipNote = failedFiles > 0 ? ` (${failedFiles} file(s) skipped)` : "";
-    const dbNote = syncedToDb ? " and saved to MySQL" : "";
     showStatus(
-      recordStatusEl,
-      `Imported ${validItems.length} record(s) (${added} new)${dbNote}${skipNote}.`
+      settingsStatusEl,
+      `Imported ${validItems.length} record(s) locally (${added} new)${skipNote}.`
     );
   }
 
@@ -585,7 +575,7 @@
       } else {
         showStatus(
           gameStatusEl,
-          "Game saved locally, but MySQL save failed. It will sync next time you connect.",
+          "Game saved locally, but MySQL save failed. Please check your connection.",
           { isError: true }
         );
       }
@@ -953,7 +943,7 @@
       (currentRoute === "record" || currentRoute === "statistics") &&
       state.apiAvailable
     ) {
-      syncRecordsWithServer({ uploadLocalOnly: false, silent: true });
+      syncRecordsWithServer({ silent: true });
     }
   }
 
@@ -991,13 +981,13 @@
     clearNamesBtn.addEventListener("click", handleClearPlayerNames);
 
     refreshRecordsBtn.addEventListener("click", () => {
-      syncRecordsWithServer({ uploadLocalOnly: true, silent: false });
+      syncRecordsWithServer({ silent: false });
     });
     exportJsonBtn.addEventListener("click", handleExportJson);
     importJsonBtn.addEventListener("click", () => importJsonInput.click());
     importJsonInput.addEventListener("change", handleImportJsonFiles);
 
-    syncRecordsWithServer({ uploadLocalOnly: true, silent: true });
+    syncRecordsWithServer({ silent: true });
   }
 
   init();

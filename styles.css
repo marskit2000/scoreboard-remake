@@ -344,6 +344,13 @@ body {
   text-align: left;
 }
 
+.settings-section + .settings-section {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top-width: 1px;
+  border-color: var(--border);
+}
+
 .settings-section-header {
   display: flex;
   flex-wrap: wrap;
@@ -364,6 +371,18 @@ body {
   margin: 0.25rem 0 0;
   font-size: 0.8125rem;
   color: var(--muted-foreground);
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.settings-status {
+  margin-top: 0.75rem;
+  margin-bottom: 0;
 }
 
 .btn-sm {
