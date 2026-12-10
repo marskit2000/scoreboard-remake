@@ -99,6 +99,7 @@
   );
 
   // Settings page DOM references
+  const themeColorMetaEl = document.getElementById("theme-color-meta");
   const themeLightBtn = document.getElementById("theme-light-btn");
   const themeDarkBtn = document.getElementById("theme-dark-btn");
   const themeAutoBtn = document.getElementById("theme-auto-btn");
@@ -362,6 +363,12 @@
     const resolved = resolveTheme(theme);
     if (document.documentElement) {
       document.documentElement.setAttribute("data-theme", resolved);
+    }
+    if (themeColorMetaEl) {
+      themeColorMetaEl.setAttribute(
+        "content",
+        resolved === "dark" ? "#111114" : "#ffffff"
+      );
     }
     themeLightBtn.setAttribute("aria-selected", String(theme === "light"));
     themeDarkBtn.setAttribute("aria-selected", String(theme === "dark"));
@@ -1740,6 +1747,21 @@
     });
   }
 
+  function registerServiceWorker() {
+    if (
+      typeof navigator === "undefined" ||
+      !("serviceWorker" in navigator) ||
+      (window.location && window.location.protocol === "file:")
+    ) {
+      return;
+    }
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {
+        // Ignore registration errors on unsupported environments
+      });
+    });
+  }
+
   function init() {
     state.records = sortRecordsDesc(loadRecordsFromStorage());
     state.playerNames = loadPlayerNamesFromStorage();
@@ -1802,6 +1824,7 @@
     importJsonInput.addEventListener("change", handleImportJsonFiles);
 
     syncRecordsWithServer({ silent: true });
+    registerServiceWorker();
   }
 
   init();

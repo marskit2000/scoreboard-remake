@@ -1,6 +1,6 @@
-# Prevent Hostinger CDN and browsers from serving stale CSS/JS/HTML after Git deploys
+# Prevent Hostinger CDN and browsers from serving stale app files after Git deploys
 <IfModule mod_headers.c>
-  <FilesMatch "\.(html|css|js)$">
+  <FilesMatch "\.(html|css|js|webmanifest)$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>
 </IfModule>
