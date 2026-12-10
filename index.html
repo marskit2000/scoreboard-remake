@@ -5,12 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg?v=3" />
     <title>Rummikub Scoreboard</title>
-    <link rel="stylesheet" href="styles.css?v=20261210-2" />
+    <link rel="stylesheet" href="styles.css?v=20261210-3" />
   </head>
   <body>
     <header class="navbar">
       <div class="navbar-inner">
-        <a href="#game" class="navbar-brand" data-i18n="brand">Rummikub</a>
+        <a href="#game" class="navbar-brand">
+          <img
+            src="favicon.svg?v=3"
+            alt=""
+            class="navbar-logo"
+            width="24"
+            height="24"
+            aria-hidden="true"
+          />
+          <span data-i18n="brand">Rummikub</span>
+        </a>
         <nav class="nav-tabs" aria-label="Main navigation" data-i18n-aria="nav.aria">
           <a href="#game" class="nav-tab" data-route="game" aria-current="page">
             <svg class="nav-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -53,7 +63,15 @@
       <!-- Game Page -->
       <div id="page-game" class="page">
         <div class="game-meta">
-          <time id="game-date" class="game-date"></time>
+          <div class="game-date-pill">
+            <svg class="game-date-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+            </svg>
+            <time id="game-date" class="game-date"></time>
+          </div>
           <button
             type="button"
             id="record-game-btn"
@@ -67,11 +85,23 @@
 
         <!-- Players Card -->
         <section class="card players-card" aria-labelledby="players-heading">
-          <header class="card-header">
-            <h2 id="players-heading" class="card-title" data-i18n="players.title">Players</h2>
-            <p class="card-description" data-i18n="players.description">
-              Select number of players and enter names
-            </p>
+          <header class="card-header card-header-row">
+            <div class="card-header-text">
+              <h2 id="players-heading" class="card-title" data-i18n="players.title">Players</h2>
+              <p class="card-description" data-i18n="players.description">
+                Select number of players and enter names
+              </p>
+            </div>
+            <button
+              type="button"
+              id="toggle-players-btn"
+              class="btn btn-ghost btn-sm"
+              aria-expanded="true"
+              aria-controls="players-list"
+              data-i18n="players.hideNames"
+            >
+              Hide Names
+            </button>
           </header>
           <div class="card-content">
             <div
@@ -81,20 +111,42 @@
               aria-label="Number of players"
               data-i18n-aria="players.tabsAria"
             ></div>
-            <div id="players-list"></div>
+            <div id="players-list" class="players-grid"></div>
           </div>
-          <div class="card-footer"></div>
         </section>
 
         <!-- Scoreboard Card -->
         <section class="card scoreboard-card" aria-labelledby="scoreboard-heading">
-          <header class="card-header">
-            <h2 id="scoreboard-heading" class="card-title" data-i18n="scoreboard.title">
-              Scoreboard
-            </h2>
-            <p class="card-description" data-i18n="scoreboard.description">
-              Rummikub Score Card
-            </p>
+          <header class="card-header card-header-row">
+            <div class="card-header-text">
+              <h2 id="scoreboard-heading" class="card-title" data-i18n="scoreboard.title">
+                Scoreboard
+              </h2>
+              <p class="card-description" data-i18n="scoreboard.description">
+                Lower score wins · totals update live
+              </p>
+            </div>
+            <div class="rate-control">
+              <label
+                for="rate-input"
+                class="rate-label"
+                data-i18n="scoreboard.rateLabel"
+                >$/pt</label
+              >
+              <div class="rate-input-wrap">
+                <span class="rate-symbol" aria-hidden="true">$</span>
+                <input
+                  id="rate-input"
+                  class="input rate-input"
+                  type="number"
+                  inputmode="decimal"
+                  value="1"
+                  step="0.5"
+                  aria-label="Rate per point"
+                  data-i18n-aria="scoreboard.rateAria"
+                />
+              </div>
+            </div>
           </header>
           <div class="card-content">
             <div class="scoreboard">
@@ -111,46 +163,32 @@
                 </table>
               </div>
 
+              <div id="game-settlement" class="settlement-box" hidden></div>
+
               <div class="controls-bar">
-                <button
-                  type="button"
-                  id="calculate-btn"
-                  class="btn btn-outline"
-                  data-i18n="scoreboard.calculate"
-                >
-                  Calculate
-                </button>
-
-                <button
-                  type="button"
-                  id="add-game-btn"
-                  class="btn btn-outline"
-                  data-i18n="scoreboard.addGame"
-                >
-                  Add Game
-                </button>
-
-                <div class="rate-control">
-                  <label
-                    for="rate-input"
-                    class="rate-symbol"
-                    aria-label="Rate per point"
-                    data-i18n-aria="scoreboard.rateAria"
-                    >$</label
+                <div class="controls-group">
+                  <button
+                    type="button"
+                    id="add-game-btn"
+                    class="btn btn-outline"
+                    data-i18n="scoreboard.addGame"
                   >
-                  <input
-                    id="rate-input"
-                    class="input rate-input"
-                    type="number"
-                    value="1"
-                    step="0.5"
-                  />
+                    + Add Round
+                  </button>
+                  <button
+                    type="button"
+                    id="calculate-btn"
+                    class="btn btn-secondary"
+                    data-i18n="scoreboard.calculate"
+                  >
+                    Calculate
+                  </button>
                 </div>
 
                 <button
                   type="button"
                   id="reset-btn"
-                  class="btn btn-primary"
+                  class="btn btn-destructive-outline"
                   data-i18n="scoreboard.reset"
                 >
                   Reset
@@ -158,37 +196,34 @@
               </div>
             </div>
           </div>
-          <div class="card-footer"></div>
         </section>
       </div>
 
       <!-- Record Page -->
       <div id="page-record" class="page" hidden>
         <section class="card record-card" aria-labelledby="record-heading">
-          <header class="card-header">
-            <h2 id="record-heading" class="card-title" data-i18n="record.title">Record</h2>
-            <p class="card-description" data-i18n="record.description">
-              Saved game history
-            </p>
+          <header class="card-header card-header-row">
+            <div class="card-header-text">
+              <h2 id="record-heading" class="card-title" data-i18n="record.title">Record</h2>
+              <p class="card-description" data-i18n="record.description">
+                Saved game history
+              </p>
+            </div>
+            <button
+              type="button"
+              id="refresh-records-btn"
+              class="btn btn-outline btn-sm"
+              data-i18n="record.refresh"
+              hidden
+            >
+              Refresh
+            </button>
           </header>
           <div id="record-content" class="card-content">
             <div class="record-toolbar">
-              <div class="record-toolbar-group">
-                <span id="db-status-badge" class="cloud-badge">
-                  Local storage only
-                </span>
-              </div>
-              <div class="record-toolbar-group">
-                <button
-                  type="button"
-                  id="refresh-records-btn"
-                  class="btn btn-outline btn-sm"
-                  data-i18n="record.refresh"
-                  hidden
-                >
-                  Refresh
-                </button>
-              </div>
+              <span id="db-status-badge" class="cloud-badge">
+                Local storage only
+              </span>
             </div>
             <div
               id="record-status"
@@ -201,26 +236,36 @@
               <p class="empty-state" data-i18n="record.empty">No records yet.</p>
             </div>
           </div>
-          <div class="card-footer"></div>
         </section>
       </div>
 
       <!-- Statistics Page -->
       <div id="page-statistics" class="page" hidden>
         <section class="card statistics-card" aria-labelledby="statistics-heading">
-          <header class="card-header">
-            <h2 id="statistics-heading" class="card-title" data-i18n="stats.title">
-              Statistics
-            </h2>
-            <p class="card-description" data-i18n="stats.description">
-              Player leaderboard &amp; total earnings
-            </p>
+          <header class="card-header card-header-row">
+            <div class="card-header-text">
+              <h2 id="statistics-heading" class="card-title" data-i18n="stats.title">
+                Statistics
+              </h2>
+              <p class="card-description" data-i18n="stats.description">
+                Player leaderboard &amp; total earnings
+              </p>
+            </div>
+            <button
+              type="button"
+              id="refresh-stats-btn"
+              class="btn btn-outline btn-sm"
+              data-i18n="record.refresh"
+              hidden
+            >
+              Refresh
+            </button>
           </header>
           <div id="statistics-content" class="card-content">
             <div class="stats-summary" id="stats-summary" hidden>
               <div class="stat-box">
                 <span class="stat-box-label" data-i18n="stats.recordedGames">
-                  Recorded Games
+                  Sessions
                 </span>
                 <span class="stat-box-value" id="stat-total-games">0</span>
               </div>
@@ -266,15 +311,6 @@
                   Player Name (A–Z)
                 </button>
               </div>
-              <button
-                type="button"
-                id="refresh-stats-btn"
-                class="btn btn-outline btn-sm"
-                data-i18n="record.refresh"
-                hidden
-              >
-                Refresh
-              </button>
             </div>
 
             <div id="stats-list" class="stats-list">
@@ -299,7 +335,6 @@
               <div id="player-history-table-container"></div>
             </div>
           </div>
-          <div class="card-footer"></div>
         </section>
       </div>
 
@@ -315,6 +350,62 @@
             </p>
           </header>
           <div id="settings-content" class="card-content">
+            <div class="settings-section">
+              <div class="settings-section-header">
+                <div class="settings-section-text">
+                  <h3 class="settings-section-title" data-i18n="settings.themeTitle">
+                    Appearance
+                  </h3>
+                  <p
+                    class="settings-section-description"
+                    data-i18n="settings.themeDesc"
+                  >
+                    Choose light, dark, or match your device theme.
+                  </p>
+                </div>
+                <div
+                  class="theme-toggle"
+                  role="tablist"
+                  aria-label="Appearance theme"
+                  data-i18n-aria="settings.themeAria"
+                >
+                  <button
+                    type="button"
+                    id="theme-light-btn"
+                    class="tab-trigger"
+                    role="tab"
+                    aria-selected="true"
+                    data-theme="light"
+                    data-i18n="settings.themeLight"
+                  >
+                    Light
+                  </button>
+                  <button
+                    type="button"
+                    id="theme-dark-btn"
+                    class="tab-trigger"
+                    role="tab"
+                    aria-selected="false"
+                    data-theme="dark"
+                    data-i18n="settings.themeDark"
+                  >
+                    Dark
+                  </button>
+                  <button
+                    type="button"
+                    id="theme-auto-btn"
+                    class="tab-trigger"
+                    role="tab"
+                    aria-selected="false"
+                    data-theme="auto"
+                    data-i18n="settings.themeAuto"
+                  >
+                    Auto
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div class="settings-section">
               <div class="settings-section-header">
                 <div class="settings-section-text">
@@ -380,7 +471,7 @@
                   Clear Names
                 </button>
               </div>
-              <div id="settings-players-list"></div>
+              <div id="settings-players-list" class="players-grid"></div>
             </div>
 
             <div class="settings-section">
@@ -431,12 +522,11 @@
               ></div>
             </div>
           </div>
-          <div class="card-footer"></div>
         </section>
       </div>
     </main>
 
-    <script src="i18n.js?v=20261210-2" defer></script>
-    <script src="app.js?v=20261210-2" defer></script>
+    <script src="i18n.js?v=20261210-3" defer></script>
+    <script src="app.js?v=20261210-3" defer></script>
   </body>
 </html>

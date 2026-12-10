@@ -5,6 +5,8 @@
   const DEFAULT_GAMES = 6;
   const STORAGE_KEY = "rummikub_scoreboard_records";
   const PLAYER_NAMES_STORAGE_KEY = "rummikub_scoreboard_player_names";
+  const DRAFT_STORAGE_KEY = "rummikub_scoreboard_draft";
+  const THEME_STORAGE_KEY = "rummikub_scoreboard_theme";
   const API_ENDPOINT = "api/records.php";
 
   const i18n = window.I18N || {
@@ -24,16 +26,18 @@
     numPlayers: DEFAULT_PLAYERS,
     numGames: DEFAULT_GAMES,
     playerNames: Array(MAX_PLAYERS).fill(""),
+    playersCollapsed: false,
     scores: createEmptyScores(DEFAULT_GAMES),
     totals: Array(DEFAULT_PLAYERS).fill(0),
     payments: Array(DEFAULT_PLAYERS).fill(0),
     rate: 1,
-    hasCalculated: false,
     records: [],
     statsSortBy: "earnings",
     selectedStatsPlayerKey: null,
+    theme: "light",
     apiAvailable: false,
     dbBadge: { key: "db.localFile", variant: "" },
+    resetArmed: false,
   };
 
   // DOM references
@@ -50,15 +54,18 @@
     statistics: "title.statistics",
     settings: "title.settings",
   };
+
   const gameDateEl = document.getElementById("game-date");
   const recordGameBtn = document.getElementById("record-game-btn");
   const gameStatusEl = document.getElementById("game-status");
+  const togglePlayersBtn = document.getElementById("toggle-players-btn");
   const tabsListEl = document.getElementById("player-count-tabs");
   const playersListEl = document.getElementById("players-list");
   const headerRowEl = document.getElementById("player-headers-row");
   const scoreRowsBodyEl = document.getElementById("score-rows-body");
   const totalsRowEl = document.getElementById("totals-row");
   const paymentsRowEl = document.getElementById("payments-row");
+  const gameSettlementEl = document.getElementById("game-settlement");
   const calculateBtn = document.getElementById("calculate-btn");
   const addGameBtn = document.getElementById("add-game-btn");
   const resetBtn = document.getElementById("reset-btn");
@@ -92,13 +99,16 @@
   );
 
   // Settings page DOM references
+  const themeLightBtn = document.getElementById("theme-light-btn");
+  const themeDarkBtn = document.getElementById("theme-dark-btn");
+  const themeAutoBtn = document.getElementById("theme-auto-btn");
   const langEnBtn = document.getElementById("lang-en-btn");
   const langZhBtn = document.getElementById("lang-zh-btn");
   const settingsPlayersListEl = document.getElementById("settings-players-list");
   const clearNamesBtn = document.getElementById("clear-names-btn");
   const settingsStatusEl = document.getElementById("settings-status");
 
-  // Cached element references for active player count
+  // Cached element references
   const tabButtons = new Map();
   let gamePlayerInputs = [];
   let settingsPlayerInputs = [];
@@ -107,9 +117,17 @@
   let paymentCells = [];
   let scoreInputs = []; // 2D array: scoreInputs[gameIndex][playerIndex]
   const statusTimers = new Map();
+  let resetConfirmTimer = null;
 
   function formatNumber(value) {
     return Number(value.toFixed(10));
+  }
+
+  function formatEarnings(amount) {
+    const clean = formatNumber(amount);
+    if (clean > 0) return `+$${clean}`;
+    if (clean < 0) return `-$${Math.abs(clean)}`;
+    return "$0";
   }
 
   function getLocalDateParts(date = new Date()) {
@@ -145,6 +163,18 @@
     return record.date || t("record.unknownDate");
   }
 
+  function formatShortDate(record) {
+    const parsed = record.recordedAt ? new Date(record.recordedAt) : null;
+    if (parsed && !Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString(i18n.getLocale(), {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+    }
+    return record.date || t("record.unknownDate");
+  }
+
   function getDisplayName(index) {
     const trimmed = state.playerNames[index].trim();
     return trimmed || t("players.label", { num: index + 1 });
@@ -166,6 +196,82 @@
     );
   }
 
+  // Greedy minimum-transfer debt simplification ("Who Pays Whom")
+  function computeSettlements(players, payments) {
+    const debtors = [];
+    const creditors = [];
+
+    players.forEach((name, idx) => {
+      const amount = formatNumber(Number(payments[idx]) || 0);
+      if (amount < 0) {
+        debtors.push({ name, remaining: formatNumber(Math.abs(amount)) });
+      } else if (amount > 0) {
+        creditors.push({ name, remaining: amount });
+      }
+    });
+
+    debtors.sort((a, b) => b.remaining - a.remaining);
+    creditors.sort((a, b) => b.remaining - a.remaining);
+
+    const transfers = [];
+    let d = 0;
+    let c = 0;
+
+    while (d < debtors.length && c < creditors.length) {
+      const transfer = formatNumber(
+        Math.min(debtors[d].remaining, creditors[c].remaining)
+      );
+      if (transfer > 0) {
+        transfers.push({
+          from: debtors[d].name,
+          to: creditors[c].name,
+          amount: transfer,
+        });
+      }
+      debtors[d].remaining = formatNumber(debtors[d].remaining - transfer);
+      creditors[c].remaining = formatNumber(creditors[c].remaining - transfer);
+
+      if (debtors[d].remaining <= 0) d += 1;
+      if (creditors[c].remaining <= 0) c += 1;
+    }
+
+    return transfers;
+  }
+
+  function buildSettlementElement(players, payments) {
+    const transfers = computeSettlements(players, payments);
+    const box = document.createElement("div");
+    box.className = "settlement-box";
+
+    const title = document.createElement("p");
+    title.className = "settlement-title";
+    title.textContent = t("settlement.title");
+    box.appendChild(title);
+
+    if (transfers.length === 0) {
+      const even = document.createElement("span");
+      even.className = "settlement-even";
+      even.textContent = t("settlement.even");
+      box.appendChild(even);
+      return box;
+    }
+
+    const list = document.createElement("div");
+    list.className = "settlement-list";
+    transfers.forEach((tr) => {
+      const pill = document.createElement("span");
+      pill.className = "settlement-pill";
+      pill.textContent = t("settlement.transfer", {
+        from: tr.from,
+        to: tr.to,
+        amount: tr.amount,
+      });
+      list.appendChild(pill);
+    });
+    box.appendChild(list);
+    return box;
+  }
+
   function computeTotalsForActivePlayers() {
     const totals = Array(state.numPlayers).fill(0);
     for (let game = 0; game < state.numGames; game++) {
@@ -175,6 +281,16 @@
       }
     }
     return totals.map(formatNumber);
+  }
+
+  function hasAnyEnteredScore() {
+    for (let game = 0; game < state.numGames; game++) {
+      for (let player = 0; player < state.numPlayers; player++) {
+        const val = Number(state.scores[game][player]);
+        if (!Number.isNaN(val) && val !== 0) return true;
+      }
+    }
+    return false;
   }
 
   function showStatus(el, message, { isError = false, duration = 4500 } = {}) {
@@ -205,6 +321,56 @@
   function setDbBadge(key, variant = "") {
     state.dbBadge = { key, variant };
     refreshDbBadge();
+  }
+
+  // Theme management (Light / Dark / Auto)
+  function loadThemeFromStorage() {
+    try {
+      if (typeof window.localStorage === "undefined") return "light";
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      return saved === "light" || saved === "dark" || saved === "auto"
+        ? saved
+        : "light";
+    } catch {
+      return "light";
+    }
+  }
+
+  function saveThemeToStorage(theme) {
+    try {
+      if (typeof window.localStorage === "undefined") return;
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function resolveTheme(theme) {
+    if (theme === "dark") return "dark";
+    if (theme === "light") return "light";
+    if (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+    ) {
+      return "dark";
+    }
+    return "light";
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme;
+    const resolved = resolveTheme(theme);
+    if (document.documentElement) {
+      document.documentElement.setAttribute("data-theme", resolved);
+    }
+    themeLightBtn.setAttribute("aria-selected", String(theme === "light"));
+    themeDarkBtn.setAttribute("aria-selected", String(theme === "dark"));
+    themeAutoBtn.setAttribute("aria-selected", String(theme === "auto"));
+  }
+
+  function setTheme(theme) {
+    saveThemeToStorage(theme);
+    applyTheme(theme);
   }
 
   // Local storage helpers
@@ -260,6 +426,72 @@
     }
   }
 
+  // Mid-game draft autosave (prevents losing scores on accidental refresh)
+  function saveDraftToStorage() {
+    try {
+      if (typeof window.localStorage === "undefined") return;
+      if (!hasAnyEnteredScore() && state.numGames === DEFAULT_GAMES && state.rate === 1) {
+        window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+        return;
+      }
+      window.localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          numPlayers: state.numPlayers,
+          numGames: state.numGames,
+          rate: state.rate,
+          scores: state.scores,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function clearDraftFromStorage() {
+    try {
+      if (typeof window.localStorage === "undefined") return;
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function loadDraftFromStorage() {
+    try {
+      if (typeof window.localStorage === "undefined") return;
+      const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw);
+      if (!draft || typeof draft !== "object") return;
+
+      if (
+        Number.isInteger(draft.numPlayers) &&
+        draft.numPlayers >= MIN_PLAYERS &&
+        draft.numPlayers <= MAX_PLAYERS
+      ) {
+        state.numPlayers = draft.numPlayers;
+      }
+      if (Number.isInteger(draft.numGames) && draft.numGames >= DEFAULT_GAMES) {
+        state.numGames = draft.numGames;
+      }
+      if (typeof draft.rate === "number" && Number.isFinite(draft.rate)) {
+        state.rate = draft.rate;
+        rateInput.value = String(draft.rate);
+      }
+      if (Array.isArray(draft.scores) && draft.scores.length >= state.numGames) {
+        state.scores = Array.from({ length: state.numGames }, (_, g) => {
+          const row = Array.isArray(draft.scores[g]) ? draft.scores[g] : [];
+          return Array.from({ length: MAX_PLAYERS }, (_, p) =>
+            row[p] !== undefined && row[p] !== null ? String(row[p]) : "0"
+          );
+        });
+      }
+    } catch {
+      // Ignore malformed draft
+    }
+  }
+
   function updatePlayerName(index, value, source) {
     state.playerNames[index] = value;
     savePlayerNamesToStorage();
@@ -273,12 +505,26 @@
     if (headerCells[index]) {
       headerCells[index].textContent = getDisplayName(index);
     }
+    renderGameSettlement();
   }
 
   function handleClearPlayerNames() {
     for (let i = 0; i < MAX_PLAYERS; i++) {
       updatePlayerName(i, "", "clear");
     }
+  }
+
+  function updatePlayersToggleUI() {
+    playersListEl.hidden = state.playersCollapsed;
+    togglePlayersBtn.setAttribute("aria-expanded", String(!state.playersCollapsed));
+    togglePlayersBtn.textContent = state.playersCollapsed
+      ? t("players.editNames")
+      : t("players.hideNames");
+  }
+
+  function handleTogglePlayers() {
+    state.playersCollapsed = !state.playersCollapsed;
+    updatePlayersToggleUI();
   }
 
   function sortRecordsDesc(records) {
@@ -471,7 +717,7 @@
     }
   }
 
-  // Export / Import JSON
+  // Export / Import JSON & Copy Summary
   function downloadJsonFile(data, filename) {
     const json = JSON.stringify(data, null, 2);
     const blob = new Blob([json], { type: "application/json" });
@@ -483,6 +729,50 @@
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  }
+
+  function buildTextSummary(record) {
+    const header = `${t("brand")} (${formatShortDate(record)}) · ${t("record.metaRate", {
+      rate: record.rate,
+    })}`;
+    const lines = record.players.map(
+      (name, idx) =>
+        `• ${name}: ${record.totals[idx]} pts (${formatEarnings(record.payments[idx])})`
+    );
+    const transfers = computeSettlements(record.players, record.payments);
+    const settleLines =
+      transfers.length > 0
+        ? [
+            "",
+            `${t("settlement.title")}:`,
+            ...transfers.map((tr) =>
+              `→ ${t("settlement.transfer", {
+                from: tr.from,
+                to: tr.to,
+                amount: tr.amount,
+              })}`
+            ),
+          ]
+        : [];
+    return [header, ...lines, ...settleLines].join("\n");
+  }
+
+  async function handleCopyRecordSummary(record) {
+    const summaryText = buildTextSummary(record);
+    try {
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === "function"
+      ) {
+        await navigator.clipboard.writeText(summaryText);
+        showStatus(recordStatusEl, t("status.copiedSummary"));
+      } else {
+        showStatus(recordStatusEl, t("status.copyFailed"), { isError: true });
+      }
+    } catch {
+      showStatus(recordStatusEl, t("status.copyFailed"), { isError: true });
+    }
   }
 
   function handleExportJson() {
@@ -540,25 +830,59 @@
     showStatus(settingsStatusEl, message);
   }
 
-  function renderResults() {
-    for (let i = 0; i < state.numPlayers; i++) {
-      totalCells[i].textContent = state.totals[i];
-      paymentCells[i].textContent = `$${state.payments[i]}`;
+  // Live Scoreboard Calculations & Settlement
+  function renderGameSettlement() {
+    gameSettlementEl.textContent = "";
+    const hasActivity = hasAnyEnteredScore();
+    if (!hasActivity) {
+      gameSettlementEl.hidden = true;
+      return;
+    }
+
+    const activePlayers = Array.from({ length: state.numPlayers }, (_, i) =>
+      getDisplayName(i)
+    );
+    const content = buildSettlementElement(activePlayers, state.payments);
+    gameSettlementEl.hidden = false;
+    while (content.firstChild) {
+      gameSettlementEl.appendChild(content.firstChild);
     }
   }
 
-  function handleCalculate() {
-    state.hasCalculated = true;
+  function renderResults() {
+    for (let i = 0; i < state.numPlayers; i++) {
+      totalCells[i].textContent = state.totals[i];
+      const pay = state.payments[i];
+      paymentCells[i].textContent = formatEarnings(pay);
+      paymentCells[i].className = "payment-cell";
+      if (pay > 0) paymentCells[i].classList.add("is-positive");
+      else if (pay < 0) paymentCells[i].classList.add("is-negative");
+    }
+    renderGameSettlement();
+  }
+
+  function recalculateLive() {
     state.totals = computeTotalsForActivePlayers();
     state.payments = calculatePayments(state.totals, state.rate);
     renderResults();
   }
 
+  function handleCalculate() {
+    recalculateLive();
+    const tfoot = totalsRowEl.parentNode;
+    if (tfoot && tfoot.classList) {
+      tfoot.classList.remove("is-flash");
+      // Force reflow when in a real browser
+      void tfoot.offsetWidth;
+      tfoot.classList.add("is-flash");
+    }
+  }
+
   function handleRateChange() {
     const val = Number(rateInput.value);
     state.rate = Number.isNaN(val) ? 0 : val;
-    state.payments = calculatePayments(state.totals, state.rate);
-    renderResults();
+    recalculateLive();
+    saveDraftToStorage();
   }
 
   function handleAddGame() {
@@ -569,16 +893,41 @@
     const { tr, rowInputs } = createScoreRow(gameIndex);
     scoreRowsBodyEl.appendChild(tr);
     scoreInputs.push(rowInputs);
+    saveDraftToStorage();
   }
 
-  function handleReset() {
-    state.hasCalculated = false;
+  function disarmReset() {
+    state.resetArmed = false;
+    if (resetConfirmTimer) {
+      clearTimeout(resetConfirmTimer);
+      resetConfirmTimer = null;
+    }
+    resetBtn.classList.remove("is-confirming");
+    resetBtn.textContent = t("scoreboard.reset");
+  }
+
+  function performReset() {
+    disarmReset();
     state.numGames = DEFAULT_GAMES;
     state.scores = createEmptyScores(DEFAULT_GAMES);
     state.totals = Array(state.numPlayers).fill(0);
     state.payments = Array(state.numPlayers).fill(0);
-
+    clearDraftFromStorage();
     renderScoreboardTable();
+  }
+
+  function handleResetClick() {
+    if (!hasAnyEnteredScore() || state.resetArmed) {
+      performReset();
+      return;
+    }
+
+    state.resetArmed = true;
+    resetBtn.classList.add("is-confirming");
+    resetBtn.textContent = t("scoreboard.confirmReset");
+    resetConfirmTimer = setTimeout(() => {
+      disarmReset();
+    }, 3500);
   }
 
   async function handleRecordGame() {
@@ -597,7 +946,6 @@
       return;
     }
 
-    // Auto-calculate active scores before recording
     const totals = computeTotalsForActivePlayers();
     const payments = calculatePayments(totals, state.rate);
     const players = Array.from({ length: state.numPlayers }, (_, i) =>
@@ -624,7 +972,7 @@
     renderStatistics();
 
     // Clear scores immediately to a fresh table while keeping player names, count, and rate
-    handleReset();
+    performReset();
 
     if (state.apiAvailable) {
       const savedDb = await postRecordsToApi([record]);
@@ -655,17 +1003,10 @@
 
     state.numPlayers = count;
     updateTabSelection();
-
-    if (state.hasCalculated) {
-      state.totals = computeTotalsForActivePlayers();
-      state.payments = calculatePayments(state.totals, state.rate);
-    } else {
-      state.totals = Array(state.numPlayers).fill(0);
-      state.payments = Array(state.numPlayers).fill(0);
-    }
-
     renderPlayersSection();
     renderScoreboardTable();
+    recalculateLive();
+    saveDraftToStorage();
   }
 
   function buildPlayerCountTabs() {
@@ -681,6 +1022,7 @@
       button.dataset.players = String(count);
       button.tabIndex = count === state.numPlayers ? 0 : -1;
       button.textContent = t("players.tabLabel", { count });
+      button.setAttribute("aria-label", t("players.tabLabelFull", { count }));
 
       button.addEventListener("click", () => setPlayerCount(count));
       button.addEventListener("keydown", (event) => {
@@ -766,10 +1108,16 @@
     const tr = document.createElement("tr");
     const rowInputs = [];
 
+    const roundTd = document.createElement("td");
+    roundTd.className = "round-col-cell";
+    roundTd.textContent = gameIndex + 1;
+    tr.appendChild(roundTd);
+
     for (let player = 0; player < state.numPlayers; player++) {
       const td = document.createElement("td");
       const input = document.createElement("input");
       input.type = "number";
+      input.setAttribute("inputmode", "numeric");
       input.className = "input score-input";
       input.placeholder = "0";
       input.value = state.scores[gameIndex][player];
@@ -778,8 +1126,17 @@
         t("scoreboard.scoreAria", { game: gameIndex + 1, player: player + 1 })
       );
 
+      input.addEventListener("focus", () => {
+        if (typeof input.select === "function") {
+          input.select();
+        }
+      });
+
       input.addEventListener("input", (event) => {
         state.scores[gameIndex][player] = event.target.value;
+        if (state.resetArmed) disarmReset();
+        recalculateLive();
+        saveDraftToStorage();
       });
 
       td.appendChild(input);
@@ -801,7 +1158,14 @@
     paymentCells = [];
     scoreInputs = [];
 
-    // Header cells
+    // Round column header
+    const roundTh = document.createElement("th");
+    roundTh.scope = "col";
+    roundTh.className = "round-col-head";
+    roundTh.textContent = t("scoreboard.roundHeader");
+    headerRowEl.appendChild(roundTh);
+
+    // Player header cells
     for (let i = 0; i < state.numPlayers; i++) {
       const th = document.createElement("th");
       th.scope = "col";
@@ -817,18 +1181,30 @@
       scoreInputs.push(rowInputs);
     }
 
-    // Footer cells (Totals and Payments)
+    // Footer row labels
+    const totalLabelTd = document.createElement("td");
+    totalLabelTd.className = "round-col-cell";
+    totalLabelTd.textContent = t("scoreboard.totalRow");
+    totalsRowEl.appendChild(totalLabelTd);
+
+    const netLabelTd = document.createElement("td");
+    netLabelTd.className = "round-col-cell";
+    netLabelTd.textContent = t("scoreboard.netRow");
+    paymentsRowEl.appendChild(netLabelTd);
+
+    // Footer value cells (Totals and Payments)
     for (let i = 0; i < state.numPlayers; i++) {
       const totalTd = document.createElement("td");
       totalsRowEl.appendChild(totalTd);
       totalCells.push(totalTd);
 
       const paymentTd = document.createElement("td");
+      paymentTd.className = "payment-cell";
       paymentsRowEl.appendChild(paymentTd);
       paymentCells.push(paymentTd);
     }
 
-    renderResults();
+    recalculateLive();
   }
 
   function buildRecordTable(record) {
@@ -840,6 +1216,12 @@
 
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
+    const roundTh = document.createElement("th");
+    roundTh.scope = "col";
+    roundTh.className = "round-col-head";
+    roundTh.textContent = t("scoreboard.roundHeader");
+    headRow.appendChild(roundTh);
+
     record.players.forEach((playerName) => {
       const th = document.createElement("th");
       th.scope = "col";
@@ -849,8 +1231,13 @@
     thead.appendChild(headRow);
 
     const tbody = document.createElement("tbody");
-    record.rounds.forEach((roundScores) => {
+    record.rounds.forEach((roundScores, rIdx) => {
       const tr = document.createElement("tr");
+      const rTd = document.createElement("td");
+      rTd.className = "round-col-cell";
+      rTd.textContent = rIdx + 1;
+      tr.appendChild(rTd);
+
       roundScores.forEach((score) => {
         const td = document.createElement("td");
         td.textContent = score;
@@ -863,6 +1250,10 @@
     tfoot.className = "score-table-footer";
 
     const totalsTr = document.createElement("tr");
+    const totalLabel = document.createElement("td");
+    totalLabel.className = "round-col-cell";
+    totalLabel.textContent = t("scoreboard.totalRow");
+    totalsTr.appendChild(totalLabel);
     record.totals.forEach((total) => {
       const td = document.createElement("td");
       td.textContent = total;
@@ -870,9 +1261,16 @@
     });
 
     const paymentsTr = document.createElement("tr");
+    const netLabel = document.createElement("td");
+    netLabel.className = "round-col-cell";
+    netLabel.textContent = t("scoreboard.netRow");
+    paymentsTr.appendChild(netLabel);
     record.payments.forEach((payment) => {
       const td = document.createElement("td");
-      td.textContent = `$${payment}`;
+      td.className = "payment-cell";
+      if (payment > 0) td.classList.add("is-positive");
+      else if (payment < 0) td.classList.add("is-negative");
+      td.textContent = formatEarnings(payment);
       paymentsTr.appendChild(td);
     });
 
@@ -947,7 +1345,7 @@
         paySpan.className = "record-chip-pay";
         if (pay > 0) paySpan.classList.add("is-positive");
         else if (pay < 0) paySpan.classList.add("is-negative");
-        paySpan.textContent = `$${pay}`;
+        paySpan.textContent = formatEarnings(pay);
 
         chip.append(nameSpan, paySpan);
         chips.appendChild(chip);
@@ -958,9 +1356,16 @@
       const detailsBody = document.createElement("div");
       detailsBody.className = "record-details";
       detailsBody.appendChild(buildRecordTable(record));
+      detailsBody.appendChild(buildSettlementElement(record.players, record.payments));
 
       const actions = document.createElement("div");
       actions.className = "record-details-actions";
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-outline btn-sm";
+      copyBtn.textContent = t("record.copySummary");
+      copyBtn.addEventListener("click", () => handleCopyRecordSummary(record));
 
       const downloadBtn = document.createElement("button");
       downloadBtn.type = "button";
@@ -970,31 +1375,12 @@
         downloadJsonFile(record, record.filename);
       });
 
-      actions.appendChild(downloadBtn);
+      actions.append(copyBtn, downloadBtn);
       detailsBody.appendChild(actions);
 
       details.append(summary, detailsBody);
       recordsListEl.appendChild(details);
     });
-  }
-
-  function formatShortDate(record) {
-    const parsed = record.recordedAt ? new Date(record.recordedAt) : null;
-    if (parsed && !Number.isNaN(parsed.getTime())) {
-      return parsed.toLocaleDateString(i18n.getLocale(), {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-    }
-    return record.date || t("record.unknownDate");
-  }
-
-  function formatEarnings(amount) {
-    const clean = formatNumber(amount);
-    if (clean > 0) return `+$${clean}`;
-    if (clean < 0) return `-$${Math.abs(clean)}`;
-    return "$0";
   }
 
   function computePlayerStatistics() {
@@ -1238,8 +1624,11 @@
 
       if (state.statsSortBy === "earnings") {
         const rankBadge = document.createElement("span");
-        rankBadge.className =
-          index === 0 ? "leaderboard-rank is-top" : "leaderboard-rank";
+        let rankClass = "leaderboard-rank";
+        if (index === 0) rankClass += " is-gold";
+        else if (index === 1) rankClass += " is-silver";
+        else if (index === 2) rankClass += " is-bronze";
+        rankBadge.className = rankClass;
         rankBadge.textContent = index + 1;
         playerBtn.appendChild(rankBadge);
       }
@@ -1265,7 +1654,14 @@
       earningsTd.className = "leaderboard-earnings";
       if (entry.totalEarnings > 0) earningsTd.classList.add("is-positive");
       else if (entry.totalEarnings < 0) earningsTd.classList.add("is-negative");
-      earningsTd.textContent = formatEarnings(entry.totalEarnings);
+
+      const earnMain = document.createElement("span");
+      earnMain.textContent = formatEarnings(entry.totalEarnings);
+      const avgVal = Number((entry.totalEarnings / entry.gamesPlayed).toFixed(1));
+      const avgSub = document.createElement("span");
+      avgSub.className = "leaderboard-avg";
+      avgSub.textContent = t("stats.avgPerGame", { avg: formatEarnings(avgVal) });
+      earningsTd.append(earnMain, avgSub);
 
       tr.append(playerTd, gamesTd, earningsTd);
       tbody.appendChild(tr);
@@ -1287,6 +1683,8 @@
   function switchLanguage(lang) {
     i18n.setLanguage(lang);
     updateLanguageToggleUI();
+    updatePlayersToggleUI();
+    disarmReset();
     renderGameDate();
     buildPlayerCountTabs();
     renderPlayersSection();
@@ -1345,9 +1743,21 @@
   function init() {
     state.records = sortRecordsDesc(loadRecordsFromStorage());
     state.playerNames = loadPlayerNamesFromStorage();
+    loadDraftFromStorage();
+
+    applyTheme(loadThemeFromStorage());
+    if (typeof window.matchMedia === "function") {
+      const media = window.matchMedia("(prefers-color-scheme: dark)");
+      if (typeof media.addEventListener === "function") {
+        media.addEventListener("change", () => {
+          if (state.theme === "auto") applyTheme("auto");
+        });
+      }
+    }
 
     i18n.applyTranslations();
     updateLanguageToggleUI();
+    updatePlayersToggleUI();
     renderGameDate();
     buildPlayerCountTabs();
     renderPlayersSection();
@@ -1359,12 +1769,17 @@
     renderRoute({ skipSync: true });
 
     window.addEventListener("hashchange", () => renderRoute());
+    togglePlayersBtn.addEventListener("click", handleTogglePlayers);
     calculateBtn.addEventListener("click", handleCalculate);
     addGameBtn.addEventListener("click", handleAddGame);
-    resetBtn.addEventListener("click", handleReset);
+    resetBtn.addEventListener("click", handleResetClick);
     rateInput.addEventListener("input", handleRateChange);
     recordGameBtn.addEventListener("click", handleRecordGame);
     clearNamesBtn.addEventListener("click", handleClearPlayerNames);
+
+    themeLightBtn.addEventListener("click", () => setTheme("light"));
+    themeDarkBtn.addEventListener("click", () => setTheme("dark"));
+    themeAutoBtn.addEventListener("click", () => setTheme("auto"));
 
     langEnBtn.addEventListener("click", () => switchLanguage("en"));
     langZhBtn.addEventListener("click", () => switchLanguage("zh-Hant"));
