@@ -74,11 +74,22 @@ function normalizeRecord($raw): ?array {
     foreach ($raw['rounds'] as $row) {
         $cells = is_array($row) ? array_values($row) : [];
         $cleanRow = [];
+        $hasNonZero = false;
         for ($col = 0; $col < $numPlayers; $col++) {
             $val = isset($cells[$col]) && is_numeric($cells[$col]) ? (float)$cells[$col] : 0.0;
-            $cleanRow[] = round($val, 10);
+            $rounded = round($val, 10);
+            if ($rounded != 0.0) {
+                $hasNonZero = true;
+            }
+            $cleanRow[] = $rounded;
         }
-        $rounds[] = $cleanRow;
+        if ($hasNonZero) {
+            $rounds[] = $cleanRow;
+        }
+    }
+
+    if (count($rounds) === 0) {
+        return null;
     }
 
     $totals = array_fill(0, $numPlayers, 0.0);

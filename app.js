@@ -21,6 +21,8 @@
     rate: 1,
     hasCalculated: false,
     records: [],
+    statsSortBy: "earnings",
+    selectedStatsPlayerKey: null,
     apiAvailable: false,
   };
 
@@ -60,6 +62,24 @@
   const exportJsonBtn = document.getElementById("export-json-btn");
   const recordStatusEl = document.getElementById("record-status");
   const recordsListEl = document.getElementById("records-list");
+
+  // Statistics page DOM references
+  const statsSummaryEl = document.getElementById("stats-summary");
+  const statTotalGamesEl = document.getElementById("stat-total-games");
+  const statTotalPlayersEl = document.getElementById("stat-total-players");
+  const statTopEarnerEl = document.getElementById("stat-top-earner");
+  const statsToolbarEl = document.getElementById("stats-toolbar");
+  const sortEarningsBtn = document.getElementById("sort-earnings-btn");
+  const sortNameBtn = document.getElementById("sort-name-btn");
+  const refreshStatsBtn = document.getElementById("refresh-stats-btn");
+  const statsListEl = document.getElementById("stats-list");
+  const playerHistoryPanelEl = document.getElementById("player-history-panel");
+  const playerHistoryTitleEl = document.getElementById("player-history-title");
+  const playerHistorySubtitleEl = document.getElementById("player-history-subtitle");
+  const closePlayerHistoryBtn = document.getElementById("close-player-history-btn");
+  const playerHistoryTableContainerEl = document.getElementById(
+    "player-history-table-container"
+  );
 
   // Settings page DOM references
   const settingsPlayersListEl = document.getElementById("settings-players-list");
@@ -251,6 +271,10 @@
     });
   }
 
+  function isPlayedRound(row) {
+    return Array.isArray(row) && row.some((score) => score !== 0);
+  }
+
   function normalizeRecord(raw) {
     if (!raw || typeof raw !== "object") return null;
     if (!Array.isArray(raw.players) || raw.players.length === 0) return null;
@@ -263,13 +287,15 @@
     const numPlayers = players.length;
     const rate = Number.isFinite(Number(raw.rate)) ? Number(raw.rate) : 1;
 
-    const rounds = raw.rounds.map((row) => {
-      const cells = Array.isArray(row) ? row : [];
-      return Array.from({ length: numPlayers }, (_, col) => {
-        const num = Number(cells[col]);
-        return Number.isNaN(num) ? 0 : formatNumber(num);
-      });
-    });
+    const rounds = raw.rounds
+      .map((row) => {
+        const cells = Array.isArray(row) ? row : [];
+        return Array.from({ length: numPlayers }, (_, col) => {
+          const num = Number(cells[col]);
+          return Number.isNaN(num) ? 0 : formatNumber(num);
+        });
+      })
+      .filter(isPlayedRound);
 
     const totals = Array.from({ length: numPlayers }, (_, col) => {
       let sum = 0;
@@ -327,6 +353,7 @@
     state.records = sortRecordsDesc(Array.from(byId.values()));
     saveRecordsToStorage();
     renderRecordsList();
+    renderStatistics();
     return addedCount;
   }
 
@@ -358,6 +385,7 @@
     if (!canUseApi()) {
       setDbBadge("Local storage only (open on Hostinger for MySQL)");
       refreshRecordsBtn.hidden = true;
+      refreshStatsBtn.hidden = true;
       return false;
     }
 
@@ -370,6 +398,7 @@
         state.apiAvailable = false;
         setDbBadge("Local storage only (PHP backend not running)");
         refreshRecordsBtn.hidden = true;
+        refreshStatsBtn.hidden = true;
         return false;
       }
 
@@ -379,6 +408,7 @@
         state.apiAvailable = false;
         setDbBadge("Update api/config.php for MySQL", "is-warning");
         refreshRecordsBtn.hidden = true;
+        refreshStatsBtn.hidden = true;
         return false;
       }
 
@@ -386,6 +416,7 @@
         state.apiAvailable = false;
         setDbBadge("MySQL error (using local cache)", "is-warning");
         refreshRecordsBtn.hidden = false;
+        refreshStatsBtn.hidden = false;
         if (!silent) {
           showStatus(recordStatusEl, data.error || "Could not load records from MySQL.", {
             isError: true,
@@ -396,6 +427,7 @@
 
       state.apiAvailable = true;
       refreshRecordsBtn.hidden = false;
+      refreshStatsBtn.hidden = false;
 
       const serverRecords = Array.isArray(data.records)
         ? data.records.map(normalizeRecord).filter(Boolean)
@@ -405,6 +437,7 @@
       state.records = sortRecordsDesc(serverRecords);
       saveRecordsToStorage();
       renderRecordsList();
+      renderStatistics();
 
       setDbBadge("MySQL connected", "is-synced");
       if (!silent) {
@@ -531,17 +564,27 @@
     const now = new Date();
     const { isoDate, stamp } = getLocalDateParts(now);
 
-    // Auto-calculate active scores before recording
-    const totals = computeTotalsForActivePlayers();
-    const payments = calculatePayments(totals, state.rate);
-    const players = Array.from({ length: state.numPlayers }, (_, i) =>
-      getDisplayName(i)
-    );
     const rounds = Array.from({ length: state.numGames }, (_, game) =>
       Array.from({ length: state.numPlayers }, (_, player) => {
         const val = Number(state.scores[game][player]);
         return Number.isNaN(val) ? 0 : formatNumber(val);
       })
+    ).filter(isPlayedRound);
+
+    if (rounds.length === 0) {
+      showStatus(
+        gameStatusEl,
+        "Enter at least one game score before recording.",
+        { isError: true }
+      );
+      return;
+    }
+
+    // Auto-calculate active scores before recording
+    const totals = computeTotalsForActivePlayers();
+    const payments = calculatePayments(totals, state.rate);
+    const players = Array.from({ length: state.numPlayers }, (_, i) =>
+      getDisplayName(i)
     );
 
     const record = {
@@ -561,6 +604,7 @@
     state.records = sortRecordsDesc(state.records);
     saveRecordsToStorage();
     renderRecordsList();
+    renderStatistics();
 
     // Clear scores immediately to a fresh table while keeping player names, count, and rate
     handleReset();
@@ -859,7 +903,9 @@
 
       const metaLabel = document.createElement("span");
       metaLabel.className = "record-meta-label";
-      metaLabel.textContent = `${record.players.length} Players · ${record.rounds.length} Games · $${record.rate}/pt`;
+      metaLabel.textContent = `${record.players.length} Players · ${record.rounds.length} Game${
+        record.rounds.length === 1 ? "" : "s"
+      } · $${record.rate}/pt`;
 
       summaryInfo.append(dateLabel, metaLabel);
 
@@ -917,6 +963,290 @@
     });
   }
 
+  function formatShortDate(record) {
+    const parsed = record.recordedAt ? new Date(record.recordedAt) : null;
+    if (parsed && !Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+    }
+    return record.date || "Unknown";
+  }
+
+  function formatEarnings(amount) {
+    const clean = formatNumber(amount);
+    if (clean > 0) return `+$${clean}`;
+    if (clean < 0) return `-$${Math.abs(clean)}`;
+    return "$0";
+  }
+
+  function computePlayerStatistics() {
+    const byKey = new Map();
+
+    // state.records is sorted newest-first, so the first seen spelling is the most recent
+    state.records.forEach((record) => {
+      record.players.forEach((rawName, idx) => {
+        const displayName = String(rawName ?? "").trim().replace(/\s+/g, " ");
+        if (!displayName) return;
+        const key = displayName.toLowerCase();
+        const payment = Number(record.payments[idx]) || 0;
+        const totalScore = Number(record.totals[idx]) || 0;
+        const roundScores = record.rounds.map((row) => Number(row[idx]) || 0);
+
+        const gameEntry = {
+          recordId: record.id,
+          dateLabel: formatShortDate(record),
+          totalScore: formatNumber(totalScore),
+          roundScores,
+          rate: record.rate,
+          earnings: formatNumber(payment),
+        };
+
+        const existing = byKey.get(key);
+        if (existing) {
+          existing.gamesPlayed += 1;
+          existing.totalEarnings = formatNumber(existing.totalEarnings + payment);
+          existing.games.push(gameEntry);
+        } else {
+          byKey.set(key, {
+            key,
+            name: displayName,
+            gamesPlayed: 1,
+            totalEarnings: formatNumber(payment),
+            games: [gameEntry],
+          });
+        }
+      });
+    });
+
+    return Array.from(byKey.values());
+  }
+
+  function selectStatsPlayer(playerKey) {
+    state.selectedStatsPlayerKey =
+      state.selectedStatsPlayerKey === playerKey ? null : playerKey;
+    renderStatistics();
+
+    if (
+      state.selectedStatsPlayerKey &&
+      typeof playerHistoryPanelEl.scrollIntoView === "function"
+    ) {
+      playerHistoryPanelEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function renderPlayerHistoryPanel(stats) {
+    const selected = stats.find((s) => s.key === state.selectedStatsPlayerKey);
+    playerHistoryTableContainerEl.textContent = "";
+
+    if (!selected) {
+      state.selectedStatsPlayerKey = null;
+      playerHistoryPanelEl.hidden = true;
+      return;
+    }
+
+    playerHistoryPanelEl.hidden = false;
+    playerHistoryTitleEl.textContent = `${selected.name} — Game History`;
+    playerHistorySubtitleEl.textContent = `${selected.gamesPlayed} game${
+      selected.gamesPlayed === 1 ? "" : "s"
+    } played · Total earnings: ${formatEarnings(selected.totalEarnings)}`;
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "table-wrapper";
+
+    const table = document.createElement("table");
+    table.className = "score-table player-history-table";
+
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    ["Date", "Score", "$/pt", "Earnings"].forEach((heading) => {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = heading;
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+
+    const tbody = document.createElement("tbody");
+    let sumScores = 0;
+
+    selected.games.forEach((game) => {
+      sumScores = formatNumber(sumScores + game.totalScore);
+      const tr = document.createElement("tr");
+
+      const dateTd = document.createElement("td");
+      dateTd.className = "history-date";
+      dateTd.textContent = game.dateLabel;
+
+      const scoreTd = document.createElement("td");
+      const scoreTotal = document.createElement("span");
+      scoreTotal.className = "history-score-total";
+      scoreTotal.textContent = game.totalScore;
+      const roundsSub = document.createElement("span");
+      roundsSub.className = "history-score-rounds";
+      roundsSub.textContent = `(${game.roundScores.join(", ")})`;
+      scoreTd.append(scoreTotal, roundsSub);
+
+      const rateTd = document.createElement("td");
+      rateTd.className = "history-rate";
+      rateTd.textContent = `$${game.rate}`;
+
+      const earningsTd = document.createElement("td");
+      earningsTd.className = "leaderboard-earnings";
+      if (game.earnings > 0) earningsTd.classList.add("is-positive");
+      else if (game.earnings < 0) earningsTd.classList.add("is-negative");
+      earningsTd.textContent = formatEarnings(game.earnings);
+
+      tr.append(dateTd, scoreTd, rateTd, earningsTd);
+      tbody.appendChild(tr);
+    });
+
+    const tfoot = document.createElement("tfoot");
+    tfoot.className = "score-table-footer";
+    const footRow = document.createElement("tr");
+
+    const labelTd = document.createElement("td");
+    labelTd.textContent = `Total (${selected.gamesPlayed})`;
+
+    const totalScoreTd = document.createElement("td");
+    totalScoreTd.textContent = sumScores;
+
+    const dashTd = document.createElement("td");
+    dashTd.textContent = "—";
+
+    const totalEarnTd = document.createElement("td");
+    totalEarnTd.className = "leaderboard-earnings";
+    if (selected.totalEarnings > 0) totalEarnTd.classList.add("is-positive");
+    else if (selected.totalEarnings < 0) totalEarnTd.classList.add("is-negative");
+    totalEarnTd.textContent = formatEarnings(selected.totalEarnings);
+
+    footRow.append(labelTd, totalScoreTd, dashTd, totalEarnTd);
+    tfoot.appendChild(footRow);
+
+    table.append(thead, tbody, tfoot);
+    wrapper.appendChild(table);
+    playerHistoryTableContainerEl.appendChild(wrapper);
+  }
+
+  function setStatsSort(sortBy) {
+    if (sortBy !== "earnings" && sortBy !== "name") return;
+    state.statsSortBy = sortBy;
+    sortEarningsBtn.setAttribute("aria-selected", String(sortBy === "earnings"));
+    sortNameBtn.setAttribute("aria-selected", String(sortBy === "name"));
+    renderStatistics();
+  }
+
+  function renderStatistics() {
+    const stats = computePlayerStatistics();
+    statsListEl.textContent = "";
+
+    if (stats.length === 0) {
+      statsSummaryEl.hidden = true;
+      statsToolbarEl.hidden = true;
+      state.selectedStatsPlayerKey = null;
+      playerHistoryPanelEl.hidden = true;
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "No recorded games yet.";
+      statsListEl.appendChild(empty);
+      return;
+    }
+
+    statsSummaryEl.hidden = false;
+    statsToolbarEl.hidden = false;
+
+    const byEarnings = [...stats].sort(
+      (a, b) =>
+        b.totalEarnings - a.totalEarnings ||
+        b.gamesPlayed - a.gamesPlayed ||
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    );
+
+    const top = byEarnings[0];
+    statTotalGamesEl.textContent = state.records.length;
+    statTotalPlayersEl.textContent = stats.length;
+    statTopEarnerEl.textContent = `${top.name} (${formatEarnings(top.totalEarnings)})`;
+
+    const sorted =
+      state.statsSortBy === "name"
+        ? [...stats].sort((a, b) =>
+            a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+          )
+        : byEarnings;
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "table-wrapper";
+
+    const table = document.createElement("table");
+    table.className = "score-table leaderboard-table";
+
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    ["Player", "Games Played", "Total Earnings"].forEach((heading) => {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = heading;
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+
+    const tbody = document.createElement("tbody");
+    sorted.forEach((entry, index) => {
+      const isSelected = entry.key === state.selectedStatsPlayerKey;
+      const tr = document.createElement("tr");
+      tr.className = isSelected ? "leaderboard-row is-selected" : "leaderboard-row";
+
+      const playerTd = document.createElement("td");
+      const playerBtn = document.createElement("button");
+      playerBtn.type = "button";
+      playerBtn.className = "leaderboard-player-btn";
+      playerBtn.setAttribute("aria-expanded", String(isSelected));
+      playerBtn.addEventListener("click", () => selectStatsPlayer(entry.key));
+
+      if (state.statsSortBy === "earnings") {
+        const rankBadge = document.createElement("span");
+        rankBadge.className =
+          index === 0 ? "leaderboard-rank is-top" : "leaderboard-rank";
+        rankBadge.textContent = index + 1;
+        playerBtn.appendChild(rankBadge);
+      }
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "leaderboard-player-name";
+      nameSpan.textContent = entry.name;
+      playerBtn.appendChild(nameSpan);
+
+      const arrowSpan = document.createElement("span");
+      arrowSpan.className = "leaderboard-player-arrow";
+      arrowSpan.setAttribute("aria-hidden", "true");
+      arrowSpan.textContent = "›";
+      playerBtn.appendChild(arrowSpan);
+
+      playerTd.appendChild(playerBtn);
+
+      const gamesTd = document.createElement("td");
+      gamesTd.className = "leaderboard-games";
+      gamesTd.textContent = entry.gamesPlayed;
+
+      const earningsTd = document.createElement("td");
+      earningsTd.className = "leaderboard-earnings";
+      if (entry.totalEarnings > 0) earningsTd.classList.add("is-positive");
+      else if (entry.totalEarnings < 0) earningsTd.classList.add("is-negative");
+      earningsTd.textContent = formatEarnings(entry.totalEarnings);
+
+      tr.append(playerTd, gamesTd, earningsTd);
+      tbody.appendChild(tr);
+    });
+
+    table.append(thead, tbody);
+    wrapper.appendChild(table);
+    statsListEl.appendChild(wrapper);
+
+    renderPlayerHistoryPanel(stats);
+  }
+
   function getRouteFromHash() {
     const hash = window.location.hash.replace(/^#/, "").toLowerCase();
     return Object.prototype.hasOwnProperty.call(pages, hash) ? hash : "game";
@@ -970,6 +1300,7 @@
     renderSettingsPlayersSection();
     renderScoreboardTable();
     renderRecordsList();
+    renderStatistics();
     renderRoute();
 
     window.addEventListener("hashchange", renderRoute);
@@ -979,6 +1310,16 @@
     rateInput.addEventListener("input", handleRateChange);
     recordGameBtn.addEventListener("click", handleRecordGame);
     clearNamesBtn.addEventListener("click", handleClearPlayerNames);
+
+    sortEarningsBtn.addEventListener("click", () => setStatsSort("earnings"));
+    sortNameBtn.addEventListener("click", () => setStatsSort("name"));
+    closePlayerHistoryBtn.addEventListener("click", () => {
+      state.selectedStatsPlayerKey = null;
+      renderStatistics();
+    });
+    refreshStatsBtn.addEventListener("click", () => {
+      syncRecordsWithServer({ silent: true });
+    });
 
     refreshRecordsBtn.addEventListener("click", () => {
       syncRecordsWithServer({ silent: false });

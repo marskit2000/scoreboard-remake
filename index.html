@@ -173,10 +173,81 @@
         <section class="card statistics-card" aria-labelledby="statistics-heading">
           <header class="card-header">
             <h2 id="statistics-heading" class="card-title">Statistics</h2>
-            <p class="card-description">Player stats and game summaries</p>
+            <p class="card-description">Player leaderboard &amp; total earnings</p>
           </header>
           <div id="statistics-content" class="card-content">
-            <p class="empty-state">Statistics coming soon.</p>
+            <div class="stats-summary" id="stats-summary" hidden>
+              <div class="stat-box">
+                <span class="stat-box-label">Recorded Games</span>
+                <span class="stat-box-value" id="stat-total-games">0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-box-label">Players</span>
+                <span class="stat-box-value" id="stat-total-players">0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-box-label">Top Earner</span>
+                <span class="stat-box-value" id="stat-top-earner">—</span>
+              </div>
+            </div>
+
+            <div class="stats-toolbar" id="stats-toolbar" hidden>
+              <div
+                class="stats-sort-tabs"
+                role="tablist"
+                aria-label="Sort leaderboard"
+              >
+                <button
+                  type="button"
+                  id="sort-earnings-btn"
+                  class="tab-trigger"
+                  role="tab"
+                  aria-selected="true"
+                  data-sort="earnings"
+                >
+                  Highest Earnings
+                </button>
+                <button
+                  type="button"
+                  id="sort-name-btn"
+                  class="tab-trigger"
+                  role="tab"
+                  aria-selected="false"
+                  data-sort="name"
+                >
+                  Player Name (A–Z)
+                </button>
+              </div>
+              <button
+                type="button"
+                id="refresh-stats-btn"
+                class="btn btn-outline btn-sm"
+                hidden
+              >
+                Refresh
+              </button>
+            </div>
+
+            <div id="stats-list" class="stats-list">
+              <p class="empty-state">No recorded games yet.</p>
+            </div>
+
+            <div id="player-history-panel" class="player-history-panel" hidden>
+              <div class="player-history-header">
+                <div class="player-history-title-group">
+                  <h3 id="player-history-title" class="player-history-title"></h3>
+                  <p id="player-history-subtitle" class="player-history-subtitle"></p>
+                </div>
+                <button
+                  type="button"
+                  id="close-player-history-btn"
+                  class="btn btn-outline btn-sm"
+                >
+                  Close
+                </button>
+              </div>
+              <div id="player-history-table-container"></div>
+            </div>
           </div>
           <div class="card-footer"></div>
         </section>
