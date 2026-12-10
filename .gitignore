@@ -1,6 +1,10 @@
 # Secret database credentials — never commit!
 api/config.php
 
+# Setup docs & SQL schema (keep locally, don't deploy via Git)
+schema.sql
+HOSTINGER_SETUP.md
+
 # Local exported JSON backups
 records/*.json
 
