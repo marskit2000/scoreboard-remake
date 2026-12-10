@@ -1,0 +1,11 @@
+# Prevent Hostinger CDN and browsers from serving stale CSS/JS/HTML after Git deploys
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|css|js)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
+# Block direct public web access to setup docs and SQL schema
+<FilesMatch "\.(sql|md)$">
+  Require all denied
+</FilesMatch>
