@@ -12,7 +12,7 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg?v=3" />
     <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
     <title>Rummikub Scoreboard</title>
-    <link rel="stylesheet" href="styles.css?v=20261210-4" />
+    <link rel="stylesheet" href="styles.css?v=20261211-1" />
   </head>
   <body>
     <header class="navbar">
@@ -216,22 +216,28 @@
                 Saved game history
               </p>
             </div>
-            <button
-              type="button"
-              id="refresh-records-btn"
-              class="btn btn-outline btn-sm"
-              data-i18n="record.refresh"
-              hidden
-            >
-              Refresh
-            </button>
+            <div class="card-header-actions">
+              <button
+                type="button"
+                id="lock-admin-btn"
+                class="btn btn-ghost btn-sm"
+                data-i18n="record.lockAdmin"
+                hidden
+              >
+                Lock
+              </button>
+              <button
+                type="button"
+                id="refresh-records-btn"
+                class="btn btn-outline btn-sm"
+                data-i18n="record.refresh"
+                hidden
+              >
+                Refresh
+              </button>
+            </div>
           </header>
           <div id="record-content" class="card-content">
-            <div class="record-toolbar">
-              <span id="db-status-badge" class="cloud-badge">
-                Local storage only
-              </span>
-            </div>
             <div
               id="record-status"
               class="status-banner"
@@ -494,6 +500,9 @@
                     Export all records to a JSON file or import JSON records locally.
                   </p>
                 </div>
+                <span id="db-status-badge" class="cloud-badge">
+                  Local storage only
+                </span>
               </div>
               <div class="settings-actions">
                 <button
@@ -533,7 +542,52 @@
       </div>
     </main>
 
-    <script src="i18n.js?v=20261210-4" defer></script>
-    <script src="app.js?v=20261210-4" defer></script>
+    <!-- Admin PIN Dialog -->
+    <dialog id="pin-dialog" class="pin-dialog" aria-labelledby="pin-dialog-title">
+      <form id="pin-form" class="pin-dialog-form">
+        <div class="pin-dialog-header">
+          <h3 id="pin-dialog-title" class="pin-dialog-title" data-i18n="pin.title">
+            Enter Admin PIN
+          </h3>
+          <p class="pin-dialog-description" data-i18n="pin.description">
+            Enter your PIN to edit or delete saved records during this session.
+          </p>
+        </div>
+
+        <input
+          id="pin-input"
+          class="input pin-input"
+          type="password"
+          autocomplete="current-password"
+          placeholder="Enter PIN"
+          data-i18n-placeholder="pin.placeholder"
+          aria-label="Admin PIN"
+          data-i18n-aria="pin.aria"
+        />
+        <p id="pin-error" class="pin-error" role="alert" hidden></p>
+
+        <div class="pin-dialog-actions">
+          <button
+            type="button"
+            id="pin-cancel-btn"
+            class="btn btn-outline"
+            data-i18n="pin.cancel"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            id="pin-submit-btn"
+            class="btn btn-primary"
+            data-i18n="pin.unlock"
+          >
+            Unlock
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="i18n.js?v=20261211-1" defer></script>
+    <script src="app.js?v=20261211-1" defer></script>
   </body>
 </html>

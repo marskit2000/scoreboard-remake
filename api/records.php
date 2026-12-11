@@ -23,6 +23,7 @@ $dbHost = (string)($config['db_host'] ?? 'localhost');
 $dbName = (string)($config['db_name'] ?? '');
 $dbUser = (string)($config['db_user'] ?? '');
 $dbPass = (string)($config['db_pass'] ?? '');
+$adminPin = (string)($config['admin_pin'] ?? '');
 
 if (
     $dbName === '' ||
@@ -48,6 +49,43 @@ try {
         'code' => 'DB_CONNECTION_FAILED',
         'error' => 'Could not connect to MySQL database.',
     ]);
+}
+
+function getProvidedPin(?array $body = null): string {
+    if (isset($_SERVER['HTTP_X_ADMIN_PIN']) && is_string($_SERVER['HTTP_X_ADMIN_PIN'])) {
+        return $_SERVER['HTTP_X_ADMIN_PIN'];
+    }
+    if (function_exists('getallheaders')) {
+        $headers = getallheaders();
+        if (is_array($headers)) {
+            foreach ($headers as $k => $v) {
+                if (strtolower((string)$k) === 'x-admin-pin' && is_string($v)) {
+                    return $v;
+                }
+            }
+        }
+    }
+    if (is_array($body) && isset($body['pin']) && is_string($body['pin'])) {
+        return $body['pin'];
+    }
+    return '';
+}
+
+function requireValidPin(string $expectedPin, ?array $body = null): void {
+    if ($expectedPin === '') {
+        sendJson(403, [
+            'code' => 'PIN_NOT_CONFIGURED',
+            'error' => 'Admin PIN is not configured in api/config.php.',
+        ]);
+    }
+    $provided = getProvidedPin($body);
+    if ($provided === '' || !hash_equals($expectedPin, $provided)) {
+        usleep(300000); // 300ms delay to slow brute-force attempts
+        sendJson(401, [
+            'code' => 'INVALID_PIN',
+            'error' => 'Incorrect PIN.',
+        ]);
+    }
 }
 
 function normalizeRecord($raw): ?array {
@@ -143,6 +181,83 @@ function normalizeRecord($raw): ?array {
     ];
 }
 
+function handleUpdateRecord(PDO $pdo, array $rawRecord): void {
+    $norm = normalizeRecord($rawRecord);
+    if ($norm === null || empty($rawRecord['id'])) {
+        sendJson(400, [
+            'code' => 'INVALID_RECORD',
+            'error' => 'Invalid record data. Keep at least one non-zero round.',
+        ]);
+    }
+
+    try {
+        $check = $pdo->prepare('SELECT id FROM game_records WHERE id = :id');
+        $check->execute([':id' => $norm['id']]);
+        if (!$check->fetch()) {
+            sendJson(404, [
+                'code' => 'NOT_FOUND',
+                'error' => 'Record not found.',
+            ]);
+        }
+
+        $stmt = $pdo->prepare(
+            'UPDATE game_records
+             SET game_date = :game_date,
+                 recorded_at = :recorded_at,
+                 num_players = :num_players,
+                 rate = :rate,
+                 payload = :payload
+             WHERE id = :id'
+        );
+        $stmt->execute([
+            ':id' => $norm['id'],
+            ':game_date' => $norm['date'],
+            ':recorded_at' => $norm['recordedAt'],
+            ':num_players' => $norm['numPlayers'],
+            ':rate' => $norm['rate'],
+            ':payload' => json_encode($norm, JSON_UNESCAPED_UNICODE),
+        ]);
+
+        sendJson(200, [
+            'updated' => true,
+            'record' => $norm,
+        ]);
+    } catch (Throwable $e) {
+        sendJson(500, [
+            'code' => 'DB_WRITE_FAILED',
+            'error' => 'Could not update record in MySQL.',
+        ]);
+    }
+}
+
+function handleDeleteRecord(PDO $pdo, string $id): void {
+    $cleanId = trim($id);
+    if ($cleanId === '') {
+        sendJson(400, ['error' => 'Missing record id.']);
+    }
+
+    try {
+        $stmt = $pdo->prepare('DELETE FROM game_records WHERE id = :id');
+        $stmt->execute([':id' => $cleanId]);
+        if ($stmt->rowCount() === 0) {
+            sendJson(404, [
+                'code' => 'NOT_FOUND',
+                'error' => 'Record not found.',
+            ]);
+        }
+
+        sendJson(200, [
+            'deleted' => true,
+            'id' => $cleanId,
+        ]);
+    } catch (Throwable $e) {
+        sendJson(500, [
+            'code' => 'DB_WRITE_FAILED',
+            'error' => 'Could not delete record from MySQL.',
+        ]);
+    }
+}
+
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 if ($method === 'GET') {
@@ -155,7 +270,10 @@ if ($method === 'GET') {
                 $records[] = $decoded;
             }
         }
-        sendJson(200, ['records' => $records]);
+        sendJson(200, [
+            'records' => $records,
+            'pinConfigured' => $adminPin !== '',
+        ]);
     } catch (Throwable $e) {
         sendJson(500, [
             'code' => 'DB_READ_FAILED',
@@ -164,14 +282,52 @@ if ($method === 'GET') {
     }
 }
 
-if ($method === 'POST') {
-    $body = file_get_contents('php://input');
-    $decoded = json_decode($body !== false ? $body : '', true);
+$rawBody = file_get_contents('php://input');
+$decoded = json_decode($rawBody !== false ? $rawBody : '', true);
 
+if ($method === 'PUT') {
+    if (!is_array($decoded)) {
+        sendJson(400, ['error' => 'Invalid JSON body.']);
+    }
+    requireValidPin($adminPin, $decoded);
+    $recordData = isset($decoded['record']) && is_array($decoded['record']) ? $decoded['record'] : $decoded;
+    handleUpdateRecord($pdo, $recordData);
+}
+
+if ($method === 'DELETE') {
+    $bodyArr = is_array($decoded) ? $decoded : null;
+    requireValidPin($adminPin, $bodyArr);
+    $id = isset($_GET['id']) && is_string($_GET['id'])
+        ? $_GET['id']
+        : (is_array($bodyArr) && isset($bodyArr['id']) ? (string)$bodyArr['id'] : '');
+    handleDeleteRecord($pdo, $id);
+}
+
+if ($method === 'POST') {
     if (!is_array($decoded)) {
         sendJson(400, ['error' => 'Invalid JSON body.']);
     }
 
+    $action = isset($decoded['action']) && is_string($decoded['action']) ? $decoded['action'] : 'create';
+
+    if ($action === 'verify_pin') {
+        requireValidPin($adminPin, $decoded);
+        sendJson(200, ['valid' => true]);
+    }
+
+    if ($action === 'update') {
+        requireValidPin($adminPin, $decoded);
+        $recordData = isset($decoded['record']) && is_array($decoded['record']) ? $decoded['record'] : [];
+        handleUpdateRecord($pdo, $recordData);
+    }
+
+    if ($action === 'delete') {
+        requireValidPin($adminPin, $decoded);
+        $id = isset($decoded['id']) ? (string)$decoded['id'] : '';
+        handleDeleteRecord($pdo, $id);
+    }
+
+    // Default POST: create new record(s) from Game page (no PIN required)
     $incoming = isset($decoded['records']) && is_array($decoded['records'])
         ? $decoded['records']
         : [$decoded];

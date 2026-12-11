@@ -7,6 +7,7 @@
   const PLAYER_NAMES_STORAGE_KEY = "rummikub_scoreboard_player_names";
   const DRAFT_STORAGE_KEY = "rummikub_scoreboard_draft";
   const THEME_STORAGE_KEY = "rummikub_scoreboard_theme";
+  const ADMIN_PIN_SESSION_KEY = "rummikub_scoreboard_admin_pin";
   const API_ENDPOINT = "api/records.php";
 
   const i18n = window.I18N || {
@@ -36,6 +37,9 @@
     selectedStatsPlayerKey: null,
     theme: "light",
     apiAvailable: false,
+    pinConfigured: false,
+    editingRecordId: null,
+    editingDraft: null,
     dbBadge: { key: "db.localFile", variant: "" },
     resetArmed: false,
   };
@@ -73,12 +77,21 @@
 
   // Record page DOM references
   const dbStatusBadgeEl = document.getElementById("db-status-badge");
+  const lockAdminBtn = document.getElementById("lock-admin-btn");
   const refreshRecordsBtn = document.getElementById("refresh-records-btn");
   const importJsonBtn = document.getElementById("import-json-btn");
   const importJsonInput = document.getElementById("import-json-input");
   const exportJsonBtn = document.getElementById("export-json-btn");
   const recordStatusEl = document.getElementById("record-status");
   const recordsListEl = document.getElementById("records-list");
+
+  // Admin PIN dialog DOM references
+  const pinDialogEl = document.getElementById("pin-dialog");
+  const pinFormEl = document.getElementById("pin-form");
+  const pinInputEl = document.getElementById("pin-input");
+  const pinErrorEl = document.getElementById("pin-error");
+  const pinCancelBtn = document.getElementById("pin-cancel-btn");
+  const pinSubmitBtn = document.getElementById("pin-submit-btn");
 
   // Statistics page DOM references
   const statsSummaryEl = document.getElementById("stats-summary");
@@ -119,6 +132,9 @@
   let scoreInputs = []; // 2D array: scoreInputs[gameIndex][playerIndex]
   const statusTimers = new Map();
   let resetConfirmTimer = null;
+  let pendingPinAction = null;
+  let armedDeleteId = null;
+  let armedDeleteTimer = null;
 
   function formatNumber(value) {
     return Number(value.toFixed(10));
@@ -696,8 +712,10 @@
       }
 
       state.apiAvailable = true;
+      state.pinConfigured = Boolean(data.pinConfigured);
       refreshRecordsBtn.hidden = false;
       refreshStatsBtn.hidden = false;
+      updateLockButtonUI();
 
       const serverRecords = Array.isArray(data.records)
         ? data.records.map(normalizeRecord).filter(Boolean)
@@ -705,6 +723,13 @@
 
       // Replace local state strictly with database records (read-only fetch)
       state.records = sortRecordsDesc(serverRecords);
+      if (
+        state.editingRecordId &&
+        !state.records.some((r) => r.id === state.editingRecordId)
+      ) {
+        state.editingRecordId = null;
+        state.editingDraft = null;
+      }
       saveRecordsToStorage();
       renderRecordsList();
       renderStatistics();
@@ -722,6 +747,518 @@
       setDbBadge("db.offline", "is-warning");
       return false;
     }
+  }
+
+  // Admin PIN session helpers & PIN-protected API calls
+  function getStoredAdminPin() {
+    try {
+      if (typeof window.sessionStorage === "undefined") return "";
+      return window.sessionStorage.getItem(ADMIN_PIN_SESSION_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function setStoredAdminPin(pin) {
+    try {
+      if (typeof window.sessionStorage === "undefined") return;
+      if (pin) {
+        window.sessionStorage.setItem(ADMIN_PIN_SESSION_KEY, pin);
+      } else {
+        window.sessionStorage.removeItem(ADMIN_PIN_SESSION_KEY);
+      }
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    updateLockButtonUI();
+  }
+
+  function updateLockButtonUI() {
+    lockAdminBtn.hidden = !(state.apiAvailable && getStoredAdminPin());
+  }
+
+  function handleLockAdmin() {
+    setStoredAdminPin("");
+    if (state.editingRecordId) {
+      state.editingRecordId = null;
+      state.editingDraft = null;
+      renderRecordsList();
+    }
+    showStatus(recordStatusEl, t("pin.locked"));
+  }
+
+  async function apiAdminRequest(body, pin) {
+    try {
+      const res = await fetch(API_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Admin-Pin": pin,
+        },
+        body: JSON.stringify({ ...body, pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    } catch {
+      return { ok: false, status: 0, data: { code: "NETWORK_ERROR" } };
+    }
+  }
+
+  function closePinDialog() {
+    pendingPinAction = null;
+    pinErrorEl.hidden = true;
+    pinErrorEl.textContent = "";
+    pinInputEl.value = "";
+    pinSubmitBtn.disabled = false;
+    pinSubmitBtn.textContent = t("pin.unlock");
+    if (typeof pinDialogEl.close === "function") {
+      pinDialogEl.close();
+    } else {
+      pinDialogEl.removeAttribute("open");
+    }
+  }
+
+  function openPinDialog(onUnlocked) {
+    pendingPinAction = onUnlocked;
+    pinErrorEl.hidden = true;
+    pinErrorEl.textContent = "";
+    pinInputEl.value = "";
+    pinSubmitBtn.disabled = false;
+    pinSubmitBtn.textContent = t("pin.unlock");
+    if (typeof pinDialogEl.showModal === "function") {
+      pinDialogEl.showModal();
+    } else {
+      pinDialogEl.setAttribute("open", "");
+    }
+    if (typeof pinInputEl.focus === "function") {
+      pinInputEl.focus();
+    }
+  }
+
+  async function handlePinFormSubmit(event) {
+    event.preventDefault();
+    const pin = pinInputEl.value.trim();
+    if (!pin) {
+      pinErrorEl.textContent = t("pin.required");
+      pinErrorEl.hidden = false;
+      return;
+    }
+
+    pinErrorEl.hidden = true;
+    pinSubmitBtn.disabled = true;
+    pinSubmitBtn.textContent = t("pin.verifying");
+
+    const res = await apiAdminRequest({ action: "verify_pin" }, pin);
+
+    pinSubmitBtn.disabled = false;
+    pinSubmitBtn.textContent = t("pin.unlock");
+
+    if (res.ok && res.data && res.data.valid) {
+      setStoredAdminPin(pin);
+      const action = pendingPinAction;
+      closePinDialog();
+      showStatus(recordStatusEl, t("pin.unlocked"));
+      if (typeof action === "function") {
+        action();
+      }
+      return;
+    }
+
+    if (res.data && res.data.code === "PIN_NOT_CONFIGURED") {
+      state.pinConfigured = false;
+      closePinDialog();
+      showStatus(recordStatusEl, t("record.pinNotConfigured"), { isError: true });
+      return;
+    }
+
+    pinErrorEl.textContent =
+      res.status === 401 ? t("pin.invalid") : t("pin.networkError");
+    pinErrorEl.hidden = false;
+    pinInputEl.value = "";
+    if (typeof pinInputEl.focus === "function") {
+      pinInputEl.focus();
+    }
+  }
+
+  function requireAdminAccess(callback) {
+    // Offline / local-only mode: allow direct local editing & deletion
+    if (!state.apiAvailable) {
+      callback();
+      return;
+    }
+    if (!state.pinConfigured) {
+      showStatus(recordStatusEl, t("record.pinNotConfigured"), { isError: true });
+      return;
+    }
+    if (getStoredAdminPin()) {
+      callback();
+      return;
+    }
+    openPinDialog(callback);
+  }
+
+  function startEditingRecord(record) {
+    state.editingRecordId = record.id;
+    state.editingDraft = {
+      id: record.id,
+      filename: record.filename,
+      date: record.date,
+      recordedAt: record.recordedAt,
+      rate: record.rate,
+      players: [...record.players],
+      rounds: record.rounds.map((row) => row.map((v) => String(v))),
+    };
+    renderRecordsList();
+  }
+
+  function cancelEditingRecord() {
+    state.editingRecordId = null;
+    state.editingDraft = null;
+    renderRecordsList();
+  }
+
+  async function saveEditingRecord() {
+    const draft = state.editingDraft;
+    if (!draft) return;
+
+    const cleanRounds = draft.rounds
+      .map((row) =>
+        row.map((val) => {
+          const n = Number(val);
+          return Number.isNaN(n) ? 0 : formatNumber(n);
+        })
+      )
+      .filter(isPlayedRound);
+
+    if (cleanRounds.length === 0) {
+      showStatus(recordStatusEl, t("record.editEmptyError"), { isError: true });
+      return;
+    }
+
+    const updatedCandidate = normalizeRecord({
+      ...draft,
+      players: draft.players.map((p, idx) => p.trim() || `Player ${idx + 1}`),
+      rate: Number.isFinite(Number(draft.rate)) ? Number(draft.rate) : 1,
+      rounds: cleanRounds,
+    });
+
+    if (!updatedCandidate) {
+      showStatus(recordStatusEl, t("record.editEmptyError"), { isError: true });
+      return;
+    }
+
+    if (state.apiAvailable) {
+      const pin = getStoredAdminPin();
+      const res = await apiAdminRequest(
+        { action: "update", record: updatedCandidate },
+        pin
+      );
+
+      if (res.status === 401) {
+        setStoredAdminPin("");
+        openPinDialog(() => saveEditingRecord());
+        return;
+      }
+      if (!res.ok) {
+        showStatus(
+          recordStatusEl,
+          (res.data && res.data.error) || t("record.saveFailed"),
+          { isError: true }
+        );
+        return;
+      }
+
+      const saved = normalizeRecord(res.data.record) || updatedCandidate;
+      state.records = sortRecordsDesc(
+        state.records.map((r) => (r.id === saved.id ? saved : r))
+      );
+    } else {
+      state.records = sortRecordsDesc(
+        state.records.map((r) =>
+          r.id === updatedCandidate.id ? updatedCandidate : r
+        )
+      );
+    }
+
+    state.editingRecordId = null;
+    state.editingDraft = null;
+    saveRecordsToStorage();
+    renderRecordsList();
+    renderStatistics();
+    showStatus(recordStatusEl, t("record.updated"));
+  }
+
+  async function performDeleteRecord(recordId) {
+    armedDeleteId = null;
+    if (armedDeleteTimer) {
+      clearTimeout(armedDeleteTimer);
+      armedDeleteTimer = null;
+    }
+
+    if (state.apiAvailable) {
+      const pin = getStoredAdminPin();
+      const res = await apiAdminRequest(
+        { action: "delete", id: recordId },
+        pin
+      );
+
+      if (res.status === 401) {
+        setStoredAdminPin("");
+        openPinDialog(() => performDeleteRecord(recordId));
+        return;
+      }
+      if (!res.ok) {
+        showStatus(
+          recordStatusEl,
+          (res.data && res.data.error) || t("record.deleteFailed"),
+          { isError: true }
+        );
+        return;
+      }
+    }
+
+    state.records = state.records.filter((r) => r.id !== recordId);
+    if (state.editingRecordId === recordId) {
+      state.editingRecordId = null;
+      state.editingDraft = null;
+    }
+    saveRecordsToStorage();
+    renderRecordsList();
+    renderStatistics();
+    showStatus(recordStatusEl, t("record.deleted"));
+  }
+
+  function handleDeleteRecordClick(record, deleteBtn) {
+    requireAdminAccess(() => {
+      if (armedDeleteId === record.id) {
+        performDeleteRecord(record.id);
+        return;
+      }
+
+      armedDeleteId = record.id;
+      if (armedDeleteTimer) clearTimeout(armedDeleteTimer);
+      deleteBtn.classList.add("is-confirming");
+      deleteBtn.textContent = t("record.confirmDelete");
+
+      armedDeleteTimer = setTimeout(() => {
+        armedDeleteId = null;
+        deleteBtn.classList.remove("is-confirming");
+        deleteBtn.textContent = t("record.delete");
+      }, 3500);
+    });
+  }
+
+  function buildRecordEditForm(draft) {
+    const container = document.createElement("div");
+
+    // Top edit bar: Date + Rate
+    const toolbar = document.createElement("div");
+    toolbar.className = "record-edit-toolbar";
+
+    const dateField = document.createElement("label");
+    dateField.className = "record-edit-field";
+    dateField.textContent = t("stats.colDate");
+    const dateInput = document.createElement("input");
+    dateInput.type = "date";
+    dateInput.className = "input record-edit-date-input";
+    dateInput.value = draft.date;
+    dateInput.addEventListener("input", (e) => {
+      draft.date = e.target.value;
+    });
+    dateField.appendChild(dateInput);
+
+    const rateField = document.createElement("label");
+    rateField.className = "record-edit-field";
+    rateField.textContent = t("scoreboard.rateLabel");
+    const rateWrap = document.createElement("span");
+    rateWrap.className = "rate-input-wrap";
+    const sym = document.createElement("span");
+    sym.className = "rate-symbol";
+    sym.textContent = "$";
+    const editRateInput = document.createElement("input");
+    editRateInput.type = "number";
+    editRateInput.step = "0.5";
+    editRateInput.setAttribute("inputmode", "decimal");
+    editRateInput.className = "input rate-input";
+    editRateInput.value = String(draft.rate);
+    rateWrap.append(sym, editRateInput);
+    rateField.appendChild(rateWrap);
+
+    toolbar.append(dateField, rateField);
+    container.appendChild(toolbar);
+
+    // Editable score table
+    const wrapper = document.createElement("div");
+    wrapper.className = "table-wrapper";
+    const table = document.createElement("table");
+    table.className = "score-table";
+
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const roundTh = document.createElement("th");
+    roundTh.scope = "col";
+    roundTh.className = "round-col-head";
+    roundTh.textContent = t("scoreboard.roundHeader");
+    headRow.appendChild(roundTh);
+
+    draft.players.forEach((playerName, pIdx) => {
+      const th = document.createElement("th");
+      th.scope = "col";
+      const pInput = document.createElement("input");
+      pInput.type = "text";
+      pInput.className = "record-edit-player-input";
+      pInput.value = playerName;
+      pInput.addEventListener("input", (e) => {
+        draft.players[pIdx] = e.target.value;
+        refreshLiveEditPreview();
+      });
+      th.appendChild(pInput);
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+
+    const tbody = document.createElement("tbody");
+
+    function appendEditRow(rIdx) {
+      const tr = document.createElement("tr");
+      const rTd = document.createElement("td");
+      rTd.className = "round-col-cell";
+      rTd.textContent = rIdx + 1;
+      tr.appendChild(rTd);
+
+      for (let pIdx = 0; pIdx < draft.players.length; pIdx++) {
+        const td = document.createElement("td");
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.setAttribute("inputmode", "numeric");
+        inp.className = "input score-input";
+        inp.value = draft.rounds[rIdx][pIdx];
+        inp.addEventListener("focus", () => {
+          if (typeof inp.select === "function") inp.select();
+        });
+        inp.addEventListener("input", (e) => {
+          draft.rounds[rIdx][pIdx] = e.target.value;
+          refreshLiveEditPreview();
+        });
+        td.appendChild(inp);
+        tr.appendChild(td);
+      }
+
+      tbody.appendChild(tr);
+    }
+
+    for (let rIdx = 0; rIdx < draft.rounds.length; rIdx++) {
+      appendEditRow(rIdx);
+    }
+
+    const tfoot = document.createElement("tfoot");
+    tfoot.className = "score-table-footer";
+    const totalsTr = document.createElement("tr");
+    const totalLabel = document.createElement("td");
+    totalLabel.className = "round-col-cell";
+    totalLabel.textContent = t("scoreboard.totalRow");
+    totalsTr.appendChild(totalLabel);
+
+    const paymentsTr = document.createElement("tr");
+    const netLabel = document.createElement("td");
+    netLabel.className = "round-col-cell";
+    netLabel.textContent = t("scoreboard.netRow");
+    paymentsTr.appendChild(netLabel);
+
+    const editTotalCells = [];
+    const editPaymentCells = [];
+    for (let i = 0; i < draft.players.length; i++) {
+      const tTd = document.createElement("td");
+      totalsTr.appendChild(tTd);
+      editTotalCells.push(tTd);
+
+      const pTd = document.createElement("td");
+      pTd.className = "payment-cell";
+      paymentsTr.appendChild(pTd);
+      editPaymentCells.push(pTd);
+    }
+
+    tfoot.append(totalsTr, paymentsTr);
+    table.append(thead, tbody, tfoot);
+    wrapper.appendChild(table);
+    container.appendChild(wrapper);
+
+    const settlementSlot = document.createElement("div");
+    container.appendChild(settlementSlot);
+
+    function refreshLiveEditPreview() {
+      const numPlayers = draft.players.length;
+      const totals = Array(numPlayers).fill(0);
+      draft.rounds.forEach((row) => {
+        for (let i = 0; i < numPlayers; i++) {
+          const n = Number(row[i]);
+          totals[i] += Number.isNaN(n) ? 0 : n;
+        }
+      });
+      const cleanTotals = totals.map(formatNumber);
+      const rateVal = Number(draft.rate);
+      const payments = calculatePayments(
+        cleanTotals,
+        Number.isNaN(rateVal) ? 0 : rateVal
+      );
+
+      for (let i = 0; i < numPlayers; i++) {
+        editTotalCells[i].textContent = cleanTotals[i];
+        editPaymentCells[i].textContent = formatEarnings(payments[i]);
+        editPaymentCells[i].className = "payment-cell";
+        if (payments[i] > 0) editPaymentCells[i].classList.add("is-positive");
+        else if (payments[i] < 0) editPaymentCells[i].classList.add("is-negative");
+      }
+
+      const displayNames = draft.players.map(
+        (name, idx) => name.trim() || t("players.label", { num: idx + 1 })
+      );
+      settlementSlot.textContent = "";
+      settlementSlot.appendChild(buildSettlementElement(displayNames, payments));
+    }
+
+    editRateInput.addEventListener("input", (e) => {
+      const n = Number(e.target.value);
+      draft.rate = Number.isNaN(n) ? 0 : n;
+      refreshLiveEditPreview();
+    });
+
+    refreshLiveEditPreview();
+
+    // Edit action buttons
+    const actions = document.createElement("div");
+    actions.className = "record-details-actions";
+
+    const addRoundBtn = document.createElement("button");
+    addRoundBtn.type = "button";
+    addRoundBtn.className = "btn btn-outline btn-sm";
+    addRoundBtn.textContent = t("record.addRound");
+    addRoundBtn.addEventListener("click", () => {
+      const newIdx = draft.rounds.length;
+      draft.rounds.push(Array(draft.players.length).fill("0"));
+      appendEditRow(newIdx);
+    });
+
+    const rightGroup = document.createElement("div");
+    rightGroup.className = "record-actions-group";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-outline btn-sm";
+    cancelBtn.textContent = t("record.cancel");
+    cancelBtn.addEventListener("click", cancelEditingRecord);
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary btn-sm";
+    saveBtn.textContent = t("record.saveChanges");
+    saveBtn.addEventListener("click", () => saveEditingRecord());
+
+    rightGroup.append(cancelBtn, saveBtn);
+    actions.append(addRoundBtn, rightGroup);
+    container.appendChild(actions);
+
+    return container;
   }
 
   // Export / Import JSON & Copy Summary
@@ -1300,8 +1837,13 @@
     }
 
     state.records.forEach((record) => {
+      const isEditing = state.editingRecordId === record.id && state.editingDraft;
       const details = document.createElement("details");
       details.className = "record-item";
+      if (isEditing) {
+        details.open = true;
+        details.setAttribute("open", "");
+      }
 
       const summary = document.createElement("summary");
       summary.className = "record-summary";
@@ -1362,28 +1904,59 @@
 
       const detailsBody = document.createElement("div");
       detailsBody.className = "record-details";
-      detailsBody.appendChild(buildRecordTable(record));
-      detailsBody.appendChild(buildSettlementElement(record.players, record.payments));
 
-      const actions = document.createElement("div");
-      actions.className = "record-details-actions";
+      if (isEditing) {
+        detailsBody.appendChild(buildRecordEditForm(state.editingDraft));
+      } else {
+        detailsBody.appendChild(buildRecordTable(record));
+        detailsBody.appendChild(
+          buildSettlementElement(record.players, record.payments)
+        );
 
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "btn btn-outline btn-sm";
-      copyBtn.textContent = t("record.copySummary");
-      copyBtn.addEventListener("click", () => handleCopyRecordSummary(record));
+        const actions = document.createElement("div");
+        actions.className = "record-details-actions";
 
-      const downloadBtn = document.createElement("button");
-      downloadBtn.type = "button";
-      downloadBtn.className = "btn btn-outline btn-sm";
-      downloadBtn.textContent = t("record.downloadJson");
-      downloadBtn.addEventListener("click", () => {
-        downloadJsonFile(record, record.filename);
-      });
+        const leftGroup = document.createElement("div");
+        leftGroup.className = "record-actions-group";
 
-      actions.append(copyBtn, downloadBtn);
-      detailsBody.appendChild(actions);
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn btn-outline btn-sm";
+        copyBtn.textContent = t("record.copySummary");
+        copyBtn.addEventListener("click", () => handleCopyRecordSummary(record));
+
+        const downloadBtn = document.createElement("button");
+        downloadBtn.type = "button";
+        downloadBtn.className = "btn btn-outline btn-sm";
+        downloadBtn.textContent = t("record.downloadJson");
+        downloadBtn.addEventListener("click", () => {
+          downloadJsonFile(record, record.filename);
+        });
+        leftGroup.append(copyBtn, downloadBtn);
+
+        const rightGroup = document.createElement("div");
+        rightGroup.className = "record-actions-group";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-outline btn-sm";
+        editBtn.textContent = t("record.edit");
+        editBtn.addEventListener("click", () => {
+          requireAdminAccess(() => startEditingRecord(record));
+        });
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "btn btn-destructive-outline btn-sm";
+        deleteBtn.textContent = t("record.delete");
+        deleteBtn.addEventListener("click", () => {
+          handleDeleteRecordClick(record, deleteBtn);
+        });
+        rightGroup.append(editBtn, deleteBtn);
+
+        actions.append(leftGroup, rightGroup);
+        detailsBody.appendChild(actions);
+      }
 
       details.append(summary, detailsBody);
       recordsListEl.appendChild(details);
@@ -1818,6 +2391,14 @@
 
     refreshRecordsBtn.addEventListener("click", () => {
       syncRecordsWithServer({ silent: false });
+    });
+    lockAdminBtn.addEventListener("click", handleLockAdmin);
+    pinFormEl.addEventListener("submit", handlePinFormSubmit);
+    pinCancelBtn.addEventListener("click", closePinDialog);
+    pinDialogEl.addEventListener("click", (event) => {
+      if (event.target === pinDialogEl) {
+        closePinDialog();
+      }
     });
     exportJsonBtn.addEventListener("click", handleExportJson);
     importJsonBtn.addEventListener("click", () => importJsonInput.click());
