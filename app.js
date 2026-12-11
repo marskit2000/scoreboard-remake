@@ -2755,6 +2755,54 @@
     });
   }
 
+  function dismissSplashScreen() {
+    const splashEl = document.getElementById("app-splash");
+    if (!splashEl) return;
+
+    const isStandalone =
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(display-mode: standalone)").matches) ||
+      (typeof window.navigator !== "undefined" &&
+        window.navigator.standalone === true);
+
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const hideNow = () => {
+      splashEl.classList.add("is-hidden");
+      const cleanup = () => {
+        if (splashEl.parentNode) {
+          splashEl.parentNode.removeChild(splashEl);
+        }
+      };
+      if (reduceMotion) {
+        cleanup();
+        return;
+      }
+      if (typeof splashEl.addEventListener === "function") {
+        splashEl.addEventListener("transitionend", cleanup, { once: true });
+      }
+      setTimeout(cleanup, 350);
+    };
+
+    if (reduceMotion) {
+      hideNow();
+      return;
+    }
+
+    const scheduleFrame =
+      typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame.bind(window)
+        : (cb) => setTimeout(cb, 0);
+
+    if (isStandalone) {
+      scheduleFrame(() => setTimeout(hideNow, 120));
+    } else {
+      scheduleFrame(hideNow);
+    }
+  }
+
   function registerServiceWorker() {
     if (
       typeof navigator === "undefined" ||
@@ -2844,6 +2892,7 @@
 
     syncRecordsWithServer({ silent: true });
     registerServiceWorker();
+    dismissSplashScreen();
   }
 
   init();
