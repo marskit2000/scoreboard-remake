@@ -12,7 +12,7 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg?v=3" />
     <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
     <title>Rummikub Scoreboard</title>
-    <link rel="stylesheet" href="styles.css?v=20261211-2" />
+    <link rel="stylesheet" href="styles.css?v=20261211-3" />
   </head>
   <body>
     <header class="navbar">
@@ -275,6 +275,49 @@
             </button>
           </header>
           <div id="statistics-content" class="card-content">
+            <div
+              class="stats-filter-tabs"
+              id="stats-filter-tabs"
+              role="tablist"
+              aria-label="Filter by time period"
+              data-i18n-aria="stats.filterAria"
+              hidden
+            >
+              <button
+                type="button"
+                id="filter-all-btn"
+                class="tab-trigger"
+                role="tab"
+                aria-selected="true"
+                data-filter="all"
+                data-i18n="stats.filterAll"
+              >
+                All Time
+              </button>
+              <button
+                type="button"
+                id="filter-year-btn"
+                class="tab-trigger"
+                role="tab"
+                aria-selected="false"
+                data-filter="year"
+                data-i18n="stats.filterYear"
+              >
+                This Year
+              </button>
+              <button
+                type="button"
+                id="filter-month-btn"
+                class="tab-trigger"
+                role="tab"
+                aria-selected="false"
+                data-filter="month"
+                data-i18n="stats.filterMonth"
+              >
+                This Month
+              </button>
+            </div>
+
             <div class="stats-summary" id="stats-summary" hidden>
               <div class="stat-box">
                 <span class="stat-box-label" data-i18n="stats.recordedGames">
@@ -345,6 +388,7 @@
                   Close
                 </button>
               </div>
+              <div id="player-history-metrics" class="player-metrics-grid"></div>
               <div id="player-history-chart" class="player-history-chart"></div>
               <div id="player-history-table-container"></div>
             </div>
@@ -588,7 +632,7 @@
       </form>
     </dialog>
 
-    <script src="i18n.js?v=20261211-2" defer></script>
-    <script src="app.js?v=20261211-2" defer></script>
+    <script src="i18n.js?v=20261211-3" defer></script>
+    <script src="app.js?v=20261211-3" defer></script>
   </body>
 </html>

@@ -34,6 +34,7 @@
     rate: 1,
     records: [],
     statsSortBy: "earnings",
+    statsTimeFilter: "all",
     selectedStatsPlayerKey: null,
     theme: "light",
     apiAvailable: false,
@@ -94,6 +95,10 @@
   const pinSubmitBtn = document.getElementById("pin-submit-btn");
 
   // Statistics page DOM references
+  const statsFilterTabsEl = document.getElementById("stats-filter-tabs");
+  const filterAllBtn = document.getElementById("filter-all-btn");
+  const filterYearBtn = document.getElementById("filter-year-btn");
+  const filterMonthBtn = document.getElementById("filter-month-btn");
   const statsSummaryEl = document.getElementById("stats-summary");
   const statTotalGamesEl = document.getElementById("stat-total-games");
   const statTotalPlayersEl = document.getElementById("stat-total-players");
@@ -107,6 +112,7 @@
   const playerHistoryTitleEl = document.getElementById("player-history-title");
   const playerHistorySubtitleEl = document.getElementById("player-history-subtitle");
   const closePlayerHistoryBtn = document.getElementById("close-player-history-btn");
+  const playerHistoryMetricsEl = document.getElementById("player-history-metrics");
   const playerHistoryChartEl = document.getElementById("player-history-chart");
   const playerHistoryTableContainerEl = document.getElementById(
     "player-history-table-container"
@@ -1964,18 +1970,30 @@
     });
   }
 
-  function computePlayerStatistics() {
+  function getFilteredRecordsForStats() {
+    if (state.statsTimeFilter === "all") return state.records;
+    const { isoDate } = getLocalDateParts();
+    const prefix =
+      state.statsTimeFilter === "month" ? isoDate.slice(0, 7) : isoDate.slice(0, 4);
+    return state.records.filter((record) => {
+      const recDate = record.date || (record.recordedAt ? record.recordedAt.slice(0, 10) : "");
+      return recDate.startsWith(prefix);
+    });
+  }
+
+  function computePlayerStatistics(records) {
     const byKey = new Map();
 
-    // state.records is sorted newest-first, so the first seen spelling is the most recent
-    state.records.forEach((record) => {
+    // records is sorted newest-first, so the first seen spelling is the most recent
+    records.forEach((record) => {
       record.players.forEach((rawName, idx) => {
         const displayName = String(rawName ?? "").trim().replace(/\s+/g, " ");
         if (!displayName) return;
         const key = displayName.toLowerCase();
-        const payment = Number(record.payments[idx]) || 0;
+        const payment = formatNumber(Number(record.payments[idx]) || 0);
         const totalScore = Number(record.totals[idx]) || 0;
         const roundScores = record.rounds.map((row) => Number(row[idx]) || 0);
+        const isWin = payment > 0 ? 1 : 0;
 
         const gameEntry = {
           recordId: record.id,
@@ -1984,27 +2002,40 @@
           totalScore: formatNumber(totalScore),
           roundScores,
           rate: record.rate,
-          earnings: formatNumber(payment),
+          earnings: payment,
         };
 
         const existing = byKey.get(key);
         if (existing) {
           existing.gamesPlayed += 1;
+          existing.wins += isWin;
           existing.totalEarnings = formatNumber(existing.totalEarnings + payment);
+          if (payment > existing.bestSession.earnings) {
+            existing.bestSession = gameEntry;
+          }
+          if (payment < existing.worstSession.earnings) {
+            existing.worstSession = gameEntry;
+          }
           existing.games.push(gameEntry);
         } else {
           byKey.set(key, {
             key,
             name: displayName,
             gamesPlayed: 1,
-            totalEarnings: formatNumber(payment),
+            wins: isWin,
+            totalEarnings: payment,
+            bestSession: gameEntry,
+            worstSession: gameEntry,
             games: [gameEntry],
           });
         }
       });
     });
 
-    return Array.from(byKey.values());
+    return Array.from(byKey.values()).map((entry) => ({
+      ...entry,
+      winRate: Math.round((entry.wins / entry.gamesPlayed) * 100),
+    }));
   }
 
   function selectStatsPlayer(playerKey) {
@@ -2330,8 +2361,62 @@
     setActivePoint(points[points.length - 1]);
   }
 
+  function renderPlayerMetrics(selected) {
+    playerHistoryMetricsEl.textContent = "";
+
+    const buildMetricCard = (labelText, valueText, subText, toneClass = "") => {
+      const card = document.createElement("div");
+      card.className = "player-metric-card";
+
+      const label = document.createElement("span");
+      label.className = "player-metric-label";
+      label.textContent = labelText;
+
+      const value = document.createElement("span");
+      value.className = toneClass
+        ? `player-metric-value ${toneClass}`
+        : "player-metric-value";
+      value.textContent = valueText;
+
+      const sub = document.createElement("span");
+      sub.className = "player-metric-sub";
+      sub.textContent = subText;
+
+      card.append(label, value, sub);
+      return card;
+    };
+
+    const best = selected.bestSession;
+    const worst = selected.worstSession;
+    const bestTone =
+      best.earnings > 0 ? "is-positive" : best.earnings < 0 ? "is-negative" : "";
+    const worstTone =
+      worst.earnings > 0 ? "is-positive" : worst.earnings < 0 ? "is-negative" : "";
+
+    playerHistoryMetricsEl.append(
+      buildMetricCard(
+        t("stats.winRateLabel"),
+        `${selected.winRate}%`,
+        `${selected.wins}/${selected.gamesPlayed}`
+      ),
+      buildMetricCard(
+        t("stats.bestSession"),
+        formatEarnings(best.earnings),
+        best.compactDate || best.dateLabel,
+        bestTone
+      ),
+      buildMetricCard(
+        t("stats.worstSession"),
+        formatEarnings(worst.earnings),
+        worst.compactDate || worst.dateLabel,
+        worstTone
+      )
+    );
+  }
+
   function renderPlayerHistoryPanel(stats) {
     const selected = stats.find((s) => s.key === state.selectedStatsPlayerKey);
+    playerHistoryMetricsEl.textContent = "";
     playerHistoryChartEl.textContent = "";
     playerHistoryTableContainerEl.textContent = "";
 
@@ -2353,6 +2438,8 @@
             count: selected.gamesPlayed,
             earnings: earningsText,
           });
+
+    renderPlayerMetrics(selected);
 
     const wrapper = document.createElement("div");
     wrapper.className = "table-wrapper";
@@ -2441,6 +2528,15 @@
     renderPlayerTrendChart(selected, rowByRecordId);
   }
 
+  function setStatsTimeFilter(filter) {
+    if (filter !== "all" && filter !== "year" && filter !== "month") return;
+    state.statsTimeFilter = filter;
+    filterAllBtn.setAttribute("aria-selected", String(filter === "all"));
+    filterYearBtn.setAttribute("aria-selected", String(filter === "year"));
+    filterMonthBtn.setAttribute("aria-selected", String(filter === "month"));
+    renderStatistics();
+  }
+
   function setStatsSort(sortBy) {
     if (sortBy !== "earnings" && sortBy !== "name") return;
     state.statsSortBy = sortBy;
@@ -2450,8 +2546,24 @@
   }
 
   function renderStatistics() {
-    const stats = computePlayerStatistics();
     statsListEl.textContent = "";
+
+    if (state.records.length === 0) {
+      statsFilterTabsEl.hidden = true;
+      statsSummaryEl.hidden = true;
+      statsToolbarEl.hidden = true;
+      state.selectedStatsPlayerKey = null;
+      playerHistoryPanelEl.hidden = true;
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = t("stats.empty");
+      statsListEl.appendChild(empty);
+      return;
+    }
+
+    statsFilterTabsEl.hidden = false;
+    const filteredRecords = getFilteredRecordsForStats();
+    const stats = computePlayerStatistics(filteredRecords);
 
     if (stats.length === 0) {
       statsSummaryEl.hidden = true;
@@ -2460,7 +2572,7 @@
       playerHistoryPanelEl.hidden = true;
       const empty = document.createElement("p");
       empty.className = "empty-state";
-      empty.textContent = t("stats.empty");
+      empty.textContent = t("stats.emptyPeriod");
       statsListEl.appendChild(empty);
       return;
     }
@@ -2476,7 +2588,7 @@
     );
 
     const top = byEarnings[0];
-    statTotalGamesEl.textContent = state.records.length;
+    statTotalGamesEl.textContent = filteredRecords.length;
     statTotalPlayersEl.textContent = stats.length;
     statTopEarnerEl.textContent = `${top.name} (${formatEarnings(top.totalEarnings)})`;
 
@@ -2546,7 +2658,12 @@
 
       const gamesTd = document.createElement("td");
       gamesTd.className = "leaderboard-games";
-      gamesTd.textContent = entry.gamesPlayed;
+      const gamesMain = document.createElement("span");
+      gamesMain.textContent = entry.gamesPlayed;
+      const winSub = document.createElement("span");
+      winSub.className = "leaderboard-sub";
+      winSub.textContent = t("stats.winRateShort", { rate: entry.winRate });
+      gamesTd.append(gamesMain, winSub);
 
       const earningsTd = document.createElement("td");
       earningsTd.className = "leaderboard-earnings";
@@ -2697,6 +2814,9 @@
     langEnBtn.addEventListener("click", () => switchLanguage("en"));
     langZhBtn.addEventListener("click", () => switchLanguage("zh-Hant"));
 
+    filterAllBtn.addEventListener("click", () => setStatsTimeFilter("all"));
+    filterYearBtn.addEventListener("click", () => setStatsTimeFilter("year"));
+    filterMonthBtn.addEventListener("click", () => setStatsTimeFilter("month"));
     sortEarningsBtn.addEventListener("click", () => setStatsSort("earnings"));
     sortNameBtn.addEventListener("click", () => setStatsSort("name"));
     closePlayerHistoryBtn.addEventListener("click", () => {

@@ -1,10 +1,10 @@
-const CACHE_NAME = "rummikub-scoreboard-v3";
+const CACHE_NAME = "rummikub-scoreboard-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=20261211-2",
-  "./i18n.js?v=20261211-2",
-  "./app.js?v=20261211-2",
+  "./styles.css?v=20261211-3",
+  "./i18n.js?v=20261211-3",
+  "./app.js?v=20261211-3",
   "./favicon.svg?v=3",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
