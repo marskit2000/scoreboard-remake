@@ -107,6 +107,7 @@
   const playerHistoryTitleEl = document.getElementById("player-history-title");
   const playerHistorySubtitleEl = document.getElementById("player-history-subtitle");
   const closePlayerHistoryBtn = document.getElementById("close-player-history-btn");
+  const playerHistoryChartEl = document.getElementById("player-history-chart");
   const playerHistoryTableContainerEl = document.getElementById(
     "player-history-table-container"
   );
@@ -1979,6 +1980,7 @@
         const gameEntry = {
           recordId: record.id,
           dateLabel: formatShortDate(record),
+          compactDate: formatCompactDate(record),
           totalScore: formatNumber(totalScore),
           roundScores,
           rate: record.rate,
@@ -2018,8 +2020,319 @@
     }
   }
 
+  function createSvgEl(tag, attrs = {}) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+    return el;
+  }
+
+  function formatCompactDate(record) {
+    const parsed = record.recordedAt ? new Date(record.recordedAt) : null;
+    if (parsed && !Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString(i18n.getLocale(), {
+        month: "short",
+        day: "numeric",
+      });
+    }
+    return record.date ? record.date.slice(5) : "";
+  }
+
+  function renderPlayerTrendChart(selected, rowByRecordId) {
+    playerHistoryChartEl.textContent = "";
+
+    // Build chronological points starting from $0 origin so even 1 game draws a slope
+    const chronological = [...selected.games].reverse();
+    let running = 0;
+    const points = [
+      {
+        isStart: true,
+        recordId: null,
+        shortDate: t("stats.chartStart"),
+        fullDate: t("stats.chartStart"),
+        delta: 0,
+        cumulative: 0,
+      },
+    ];
+
+    chronological.forEach((game) => {
+      running = formatNumber(running + game.earnings);
+      points.push({
+        isStart: false,
+        recordId: game.recordId,
+        shortDate: game.compactDate || game.dateLabel,
+        fullDate: game.dateLabel,
+        delta: game.earnings,
+        cumulative: running,
+      });
+    });
+
+    const header = document.createElement("div");
+    header.className = "trend-chart-header";
+
+    const title = document.createElement("p");
+    title.className = "trend-chart-title";
+    title.textContent = t("stats.chartTitle");
+
+    const readout = document.createElement("div");
+    readout.className = "trend-chart-readout";
+
+    header.append(title, readout);
+    playerHistoryChartEl.appendChild(header);
+
+    // SVG dimensions and coordinate scales
+    const width = 600;
+    const height = 195;
+    const padLeft = 56;
+    const padRight = 22;
+    const padTop = 18;
+    const padBottom = 30;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+
+    const values = points.map((p) => p.cumulative);
+    let rawMin = Math.min(0, ...values);
+    let rawMax = Math.max(0, ...values);
+    if (rawMin === rawMax) {
+      rawMin = -10;
+      rawMax = 10;
+    }
+    const span = rawMax - rawMin;
+    const yMin = rawMin - span * 0.14;
+    const yMax = rawMax + span * 0.14;
+
+    const xAt = (idx) =>
+      padLeft + (idx / Math.max(1, points.length - 1)) * plotW;
+    const yAt = (val) =>
+      padTop + ((yMax - val) / (yMax - yMin)) * plotH;
+
+    const zeroY = yAt(0);
+    const finalVal = points[points.length - 1].cumulative;
+    const trendTone =
+      finalVal > 0 ? "is-positive" : finalVal < 0 ? "is-negative" : "";
+
+    const svg = createSvgEl("svg", {
+      class: "trend-chart-svg",
+      viewBox: `0 0 ${width} ${height}`,
+      role: "img",
+      "aria-label": t("stats.chartAria", { name: selected.name }),
+    });
+
+    // Horizontal gridlines & Y-axis labels (top, $0, bottom)
+    const yTicks = [];
+    if (rawMax > 0) yTicks.push(rawMax);
+    yTicks.push(0);
+    if (rawMin < 0) yTicks.push(rawMin);
+
+    yTicks.forEach((tickVal) => {
+      const ty = Number(yAt(tickVal).toFixed(1));
+      svg.appendChild(
+        createSvgEl("line", {
+          x1: padLeft,
+          y1: ty,
+          x2: width - padRight,
+          y2: ty,
+          class: tickVal === 0 ? "trend-zero-line" : "trend-grid-line",
+        })
+      );
+      const label = createSvgEl("text", {
+        x: padLeft - 8,
+        y: Number((ty + 4).toFixed(1)),
+        "text-anchor": "end",
+        class: "trend-axis-label",
+      });
+      label.textContent = formatEarnings(tickVal);
+      svg.appendChild(label);
+    });
+
+    // Build polyline & area paths anchored to the $0 baseline
+    const coords = points.map((p, i) => ({
+      x: Number(xAt(i).toFixed(1)),
+      y: Number(yAt(p.cumulative).toFixed(1)),
+      point: p,
+    }));
+
+    const lineD = coords
+      .map((c, i) => `${i === 0 ? "M" : "L"}${c.x} ${c.y}`)
+      .join(" ");
+    const zeroYFixed = Number(zeroY.toFixed(1));
+    const areaD = `${lineD} L${coords[coords.length - 1].x} ${zeroYFixed} L${coords[0].x} ${zeroYFixed} Z`;
+
+    svg.appendChild(
+      createSvgEl("path", {
+        d: areaD,
+        class: trendTone ? `trend-area ${trendTone}` : "trend-area",
+      })
+    );
+    svg.appendChild(
+      createSvgEl("path", {
+        d: lineD,
+        class: trendTone ? `trend-line ${trendTone}` : "trend-line",
+      })
+    );
+
+    // X-axis labels (all labels if <= 5 points, otherwise start / middle / end)
+    const labelIndices = new Set([0, points.length - 1]);
+    if (points.length <= 5) {
+      for (let i = 0; i < points.length; i++) labelIndices.add(i);
+    } else {
+      labelIndices.add(Math.floor((points.length - 1) / 2));
+    }
+
+    Array.from(labelIndices)
+      .sort((a, b) => a - b)
+      .forEach((idx) => {
+        const anchor =
+          idx === 0 ? "start" : idx === points.length - 1 ? "end" : "middle";
+        const xLabel = createSvgEl("text", {
+          x: coords[idx].x,
+          y: height - 8,
+          "text-anchor": anchor,
+          class: "trend-axis-label",
+        });
+        xLabel.textContent = points[idx].shortDate;
+        svg.appendChild(xLabel);
+      });
+
+    // Origin dot ($0)
+    svg.appendChild(
+      createSvgEl("circle", {
+        cx: coords[0].x,
+        cy: coords[0].y,
+        r: 3,
+        class: "trend-dot-start",
+      })
+    );
+
+    // Interactive game dots + two-way table row highlighting
+    const dotGroupsByRecordId = new Map();
+    let activeRecordId = null;
+
+    function updateReadout(pt) {
+      readout.textContent = "";
+      if (!pt || pt.isStart) {
+        const hint = document.createElement("span");
+        hint.className = "trend-chart-readout-date";
+        hint.textContent = t("stats.chartHint");
+        readout.appendChild(hint);
+        return;
+      }
+
+      const dateSpan = document.createElement("span");
+      dateSpan.className = "trend-chart-readout-date";
+      dateSpan.textContent = `${pt.fullDate} ·`;
+
+      const deltaSpan = document.createElement("span");
+      deltaSpan.className = "trend-chart-readout-val";
+      if (pt.delta > 0) deltaSpan.classList.add("is-positive");
+      else if (pt.delta < 0) deltaSpan.classList.add("is-negative");
+      deltaSpan.textContent = t("stats.chartGameDelta", {
+        delta: formatEarnings(pt.delta),
+      });
+
+      const sep = document.createElement("span");
+      sep.className = "trend-chart-readout-date";
+      sep.textContent = "·";
+
+      const cumSpan = document.createElement("span");
+      cumSpan.className = "trend-chart-readout-val";
+      if (pt.cumulative > 0) cumSpan.classList.add("is-positive");
+      else if (pt.cumulative < 0) cumSpan.classList.add("is-negative");
+      cumSpan.textContent = t("stats.chartCumulative", {
+        total: formatEarnings(pt.cumulative),
+      });
+
+      readout.append(dateSpan, deltaSpan, sep, cumSpan);
+    }
+
+    function setActivePoint(pt) {
+      if (activeRecordId) {
+        const prevDot = dotGroupsByRecordId.get(activeRecordId);
+        if (prevDot) prevDot.classList.remove("is-active");
+        const prevRow = rowByRecordId.get(activeRecordId);
+        if (prevRow) prevRow.classList.remove("is-highlighted");
+      }
+
+      activeRecordId = pt && pt.recordId ? pt.recordId : null;
+      if (activeRecordId) {
+        const nextDot = dotGroupsByRecordId.get(activeRecordId);
+        if (nextDot) nextDot.classList.add("is-active");
+        const nextRow = rowByRecordId.get(activeRecordId);
+        if (nextRow) nextRow.classList.add("is-highlighted");
+      }
+      updateReadout(pt);
+    }
+
+    for (let i = 1; i < coords.length; i++) {
+      const { x, y, point } = coords[i];
+      const dotTone =
+        point.delta > 0 ? "is-positive" : point.delta < 0 ? "is-negative" : "";
+
+      const group = createSvgEl("g", {
+        class: "trend-dot-group",
+        tabindex: "0",
+        role: "button",
+        "aria-label": `${point.fullDate} ${t("stats.chartGameDelta", {
+          delta: formatEarnings(point.delta),
+        })} ${t("stats.chartCumulative", {
+          total: formatEarnings(point.cumulative),
+        })}`,
+      });
+
+      group.appendChild(
+        createSvgEl("circle", {
+          cx: x,
+          cy: y,
+          r: 14,
+          fill: "transparent",
+        })
+      );
+      group.appendChild(
+        createSvgEl("circle", {
+          cx: x,
+          cy: y,
+          r: 8,
+          class: "trend-dot-halo",
+        })
+      );
+      group.appendChild(
+        createSvgEl("circle", {
+          cx: x,
+          cy: y,
+          r: 4.5,
+          class: dotTone ? `trend-dot ${dotTone}` : "trend-dot",
+        })
+      );
+
+      group.addEventListener("click", () => setActivePoint(point));
+      group.addEventListener("mouseenter", () => setActivePoint(point));
+      group.addEventListener("focus", () => setActivePoint(point));
+      group.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setActivePoint(point);
+        }
+      });
+
+      dotGroupsByRecordId.set(point.recordId, group);
+      svg.appendChild(group);
+
+      // Link matching table row hover/click back to chart dot
+      const rowEl = rowByRecordId.get(point.recordId);
+      if (rowEl) {
+        rowEl.addEventListener("mouseenter", () => setActivePoint(point));
+        rowEl.addEventListener("click", () => setActivePoint(point));
+      }
+    }
+
+    playerHistoryChartEl.appendChild(svg);
+
+    // Default readout shows the latest played game
+    setActivePoint(points[points.length - 1]);
+  }
+
   function renderPlayerHistoryPanel(stats) {
     const selected = stats.find((s) => s.key === state.selectedStatsPlayerKey);
+    playerHistoryChartEl.textContent = "";
     playerHistoryTableContainerEl.textContent = "";
 
     if (!selected) {
@@ -2063,11 +2376,13 @@
     thead.appendChild(headRow);
 
     const tbody = document.createElement("tbody");
+    const rowByRecordId = new Map();
     let sumScores = 0;
 
     selected.games.forEach((game) => {
       sumScores = formatNumber(sumScores + game.totalScore);
       const tr = document.createElement("tr");
+      tr.className = "history-row";
 
       const dateTd = document.createElement("td");
       dateTd.className = "history-date";
@@ -2094,6 +2409,7 @@
 
       tr.append(dateTd, scoreTd, rateTd, earningsTd);
       tbody.appendChild(tr);
+      rowByRecordId.set(game.recordId, tr);
     });
 
     const tfoot = document.createElement("tfoot");
@@ -2121,6 +2437,8 @@
     table.append(thead, tbody, tfoot);
     wrapper.appendChild(table);
     playerHistoryTableContainerEl.appendChild(wrapper);
+
+    renderPlayerTrendChart(selected, rowByRecordId);
   }
 
   function setStatsSort(sortBy) {
